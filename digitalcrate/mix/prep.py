@@ -366,12 +366,8 @@ def chord_up(limit=None, chords=None, *, standalone=True):
 
 
 def prepare(n_random=40, limit=None, separate=True, tops_only=False, new_artists=False, chords_only=False, folders=None,
-            groove_only=False, contour_only=False):
+            groove_only=False):
     from ..memguard import breathe
-    if contour_only:
-        from .render import contour_up
-        contour_up(limit)
-        return
     if chords_only:
         chord_up(limit)
         return

@@ -349,11 +349,13 @@ def main():
     elif a.cmd == "sections":
         from .sections import run as sections
         sections(a.limit)
+    elif a.cmd == "stems" and a.contour_only:
+        from .mix.render import contour_up
+        contour_up(a.limit)
     elif a.cmd == "stems":
         from .stems import prepare
         prepare(a.random, a.limit, separate=not a.no_separate, tops_only=a.tops_only, new_artists=a.new_artists,
-                chords_only=a.chords_only, folders=a.folder, groove_only=a.groove_only,
-                contour_only=a.contour_only)
+                chords_only=a.chords_only, folders=a.folder, groove_only=a.groove_only)
     elif a.cmd == "grain":
         if a.recut:
             from .grain import recut
