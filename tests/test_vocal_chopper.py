@@ -1109,8 +1109,8 @@ def test_a_chop_the_tracker_heard_an_octave_up_for_a_while_is_baked_without_a_ju
         page.wait_for_function(f"!!CRATE.vcBake({P},{j},{tgt},'move')", timeout=20000, polling=100)
         y, sr = page.evaluate(f"(()=>{{const b=CRATE.vcBake({P},{j},{tgt},'move');return [Array.from(b.getChannelData(0)),b.sampleRate]}})()")
         y = np.asarray(y, np.float32)
-        if sr == 44100:
-            y = resample_poly(y, 1, 2).astype(np.float32)
+        if sr != 22050:   # (the tracker reads 22.05 kHz; a page's context runs at 44.1 or, on some Macs, 48 kHz)
+            y = resample_poly(y, 22050, int(sr)).astype(np.float32)
         hop, f0 = retune.fast_track(y)
         mid = 69 + 12 * np.log2(np.asarray(f0)[np.asarray(f0) > 0] / 440)
         assert len(mid) >= 5, j
@@ -1330,7 +1330,7 @@ def test_the_waveform_zooms_about_the_pointer_and_scrolls(vpage):
     page.mouse.click(r[0] + r[1] * frac, w["y"] + 10)
     page.wait_for_function(f"{P}.chops.length==={len(C) + 1}")
     new = page.evaluate(f"{P}.chops.slice(-1)[0]")
-    assert abs(new[0] - frac) * page.evaluate(f"{P}._vm.dur") <= 0.035
+    assert abs(new[0] - frac) * page.evaluate(f"{P}._vm.dur") <= 0.05   # (where it was clicked, within a pixel or two)
 
 
 

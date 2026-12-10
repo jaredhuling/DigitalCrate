@@ -1,6 +1,5 @@
 """A chop selected by a click on its section goes with Backspace, wherever the focus went (Colin: "i want to be able to delete chops with backspace")."""
-from test_vocal_chopper import *  # noqa: F401,F403  (its fixtures and helpers)
-from test_vocal_chopper import _chopper, P
+from test_vocal_chopper import P, _chopper, pytestmark, vc_site, vpage  # noqa: F401  (its fixtures and helpers; not its tests, which would run twice)
 
 
 def test_backspace_takes_out_the_clicked_chop_with_the_focus_anywhere(vpage):
