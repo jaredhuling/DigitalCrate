@@ -1,10 +1,14 @@
 """Generate leans slightly toward a played part: places the player hit often stay longer as the density drops, places
 played hard take more of the accents, but every place still comes and goes (a lean, not a template)."""
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
 import numpy as np
+import pytest
+
+pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="runs stepgen.js in Node, which isn't installed")
 
 JS = Path(__file__).resolve().parents[1] / "digitalcrate" / "static" / "stepgen.js"
 

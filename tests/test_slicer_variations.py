@@ -594,6 +594,7 @@ def test_a_drum_rack_has_the_variations_tab_too(vpage, tmp_path):
     page.wait_for_function(f"(CRATE.MX.slots['{rid}'].pads[0].cond||[])[8]?.w===0.5", timeout=10000)
 
 
+@pytest.mark.ui
 def test_a_playing_slicers_variations_change_what_plays_on_the_next_pass(vpage):
     """A playing Step Slicer: Reverse 100 % on every step (the track's rule) → the next passes play cut and reversed;
     Stutter on a selected step → that step's pass has it; Reverse back to 0 → the passes after play plain again."""

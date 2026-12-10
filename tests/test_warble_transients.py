@@ -92,7 +92,7 @@ def test_transients_on_stem_loops(site, page):
     want = [k / 4 + 300 / 44100 for k in range(8)]
     assert len(hits["hits"]) == 8 and all(abs(a - b) < 0.002 for a, b in zip(hits["hits"], want))
     assert hits["click"] < 1e-3 and hits["top"] > 0.9 and hits["open"] > 0.98
-    _device(page, "drums", "tenv")
+    page.wait_for_selector('[data-mxrow="drums"] [data-v="drums:tenv"]')   # (a drum loop's Transients: a number in its header)
     assert page.text_content('[data-v="drums:tenv"] output') == "off"
     page.evaluate("window.__buf = CRATE.MX.slots.drums._s.src.buffer")
     page.evaluate("CRATE.TR.set('drums','tenv',0)")
@@ -104,7 +104,7 @@ def test_transients_on_stem_loops(site, page):
         return eb / ea;
     })()""")
     assert quiet < 0.3
-    _device(page, "drums", "tenv")
+    page.wait_for_selector('[data-mxrow="drums"] [data-v="drums:tenv"]')   # (a drum loop's Transients: a number in its header)
     assert page.text_content('[data-v="drums:tenv"] output') == "0"
     page.evaluate("CRATE.TR.set('drums','tenv',100)")
     page.wait_for_function("CRATE.MX.slots.drums._s&&CRATE.MX.slots.drums._s.src.buffer===CRATE.MX.slots.drums.buf")
