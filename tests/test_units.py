@@ -4302,3 +4302,21 @@ def test_a_skipper_levels_its_loops_by_what_sounds(stems_scratch):
     assert abs(loud(dense, gd) - loud(sparse, gs)) / loud(dense, gd) < 0.05       # the same loudness of what sounds
     assert np.abs(sparse).max() * gs <= 0.95 + 1e-6 and gd <= 6 and gs <= 6
     assert stems.skip_gain(np.zeros((2, 100), np.float32)) <= 6                    # silence: a finite gain
+
+
+def test_contour_up_tracks_only_the_songs_not_tracked_yet(tmp_path, monkeypatch):
+    """stems --contour-only: each prepared song with vocals and no kept pitch is tracked once; the rest are left."""
+    import json
+    from digitalcrate.mix import core, render
+    for t, vocals, tracked in ((1, True, False), (2, True, True), (3, False, False)):
+        d = tmp_path / f"t{t}"
+        d.mkdir()
+        (d / "meta.json").write_text(json.dumps({"track": t, "artist": "A", "title": f"S{t}"}))
+        if vocals:
+            (d / "vocals.flac").write_bytes(b"")
+        if tracked:
+            (d / f"vocals-f0v{render.CONTOUR_V}.npy").write_bytes(b"")
+    monkeypatch.setattr(core, "DIR", tmp_path)
+    calls = []
+    monkeypatch.setattr(render, "contour", lambda t, stem="vocals": calls.append((t, stem)))
+    assert render.contour_up() == 1 and calls == [(1, "vocals")]

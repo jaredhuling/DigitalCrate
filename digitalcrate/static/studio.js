@@ -8298,7 +8298,9 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
  async function vcSync(id,p,current,info){const owns=()=>current()&&MX.slots[id]===p;p.err=null;if(!p.loops.length){p._vm=null;return}
   const rq=vcReq(p,info),key=JSON.stringify(rq);if(p._vm&&p._vm.key===key){vcAdopt(id,p);return}
   p._vload=true;p._loading=true;hint(id);const w=document.querySelector(`[data-vcwave="${CSS.escape(id)}"]`);if(w)w.classList.add('loading');
-  let r,b;try{r=await api('api/stems/vchop',rq);b=await decode(url(r.url))}catch(e){if(owns()){p._vload=false;p._loading=false;p.err=e.message;p._verr=e.message;draw()}return}
+  clearTimeout(p._vslowT);delete p._vslow;p._vslowT=setTimeout(()=>{if(!owns()||!p._vload)return;p._vslow=true;const el=document.querySelector(`[data-mxrow="${CSS.escape(id)}"] .mxsrc .sub`);if(el)el.textContent=VC_SLOW},VC_SLOW_MS);   // (a song new to the chopper: its vocals' pitch tracked first, about a minute)
+  let r,b;try{r=await api('api/stems/vchop',rq);b=await decode(url(r.url))}catch(e){clearTimeout(p._vslowT);delete p._vslow;if(owns()){p._vload=false;p._loading=false;p.err=e.message;p._verr=e.message;draw()}return}
+  clearTimeout(p._vslowT);delete p._vslow;
   if(!owns())return;
   p._vmPrev=p._vm&&p._vm.buf?p._vm:p._vmPrev;p._vm={key,id:++vcMatN,buf:b,dur:+r.dur||b.duration,cell:240/(rq.bpm*rq.res),lbar:r.lbar||[],lmed:r.lmed||[],lprop:r.lprop||[],bits:r.bits||[],onsets:r.onsets||[],hop:+r.hop||256/22050,f0:Float64Array.from(r.f0||[]),chops:r.chops||[]};p._vcb=new Map();p._vsn=new Map();p._vs=null;
   p._vload=false;p._loading=false;delete p._verr;vcRemap(id,p);vcAdopt(id,p);if(p._c)apply(id);draw();if(r.clean_pending)vcCleanPoll(id,p,rq,key)}
@@ -8309,6 +8311,9 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
   const at=(vm,t)=>(vm.bits||[]).find(b=>t>=b[5]-1e-6&&t<=b[6]+1e-6),mv=f=>{const t=f*pv.dur,b=at(pv,t);if(!b)return null;const src=b[3]+(t-b[5]),nb=(m.bits||[]).filter(x=>x[0]===b[0]);if(!nb.length)return null;
    let best=null,d=Infinity;for(const x of nb){const q=Math.max(x[3],Math.min(x[4],src)),dd=Math.abs(q-src);if(dd<d){d=dd;best=[x,q]}}return (best[0][5]+(best[1]-best[0][3]))/m.dur};
   p.chops=C.map(c=>{const a=mv(c[0]),b=mv(c[1]);if(a==null||b==null)return c;return [+a.toFixed(5),+Math.min(1,Math.max(b,a+0.05/m.dur)).toFixed(5)]});p._vcb=new Map();p._vsn=new Map()}
+ // a chopper's material taking a while: most likely a song whose vocals' pitch isn't tracked yet (the first time it is used:
+ // about a minute a song; stems --contour-only tracks every song's ahead)
+ var VC_SLOW_MS=4000,VC_SLOW="reading these songs' vocals for the first time (about a minute a song)…";
  // a song's clean vocals still being made (the server says clean_pending; it plays as it is meanwhile): asked again every
  // VC_POLL ms until they are, then its audio swapped in place: the same chops (the same sung parts, so the same places),
  // playing on, the voices sounding now on the old audio, the next hits on the clean
@@ -8749,7 +8754,7 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
   const history=`<button class="tbtn" data-mxhist="${id}:-1" title="back to the previous layers" ${(MX.hpos[id]??-1)>0?'':'disabled'}>↶</button>
     <button class="tbtn" data-mxhist="${id}:1" title="forward again" ${(MX.hpos[id]??-1)<(MX.hist[id]||[]).length-1?'':'disabled'}>↷</button>`;
   const hops=seq.reduce((a,j,i)=>a+(j>=0&&j!==(i?seq[i-1]:seq[cyc-1])?1:0),0),rests=seq.filter(j=>j<0).length;
-  const sub=p._loading?'rendering…':L_.length?`${L_.length} layer${L_.length===1?'':'s'} · ${hops} hop${hops===1?'':'s'}${rests?` · ${rests} rest${rests===1?'':'s'}`:''}${recut?` · ${recut} layer${recut===1?'':'s'} re-cut`:''}${TR.speedOf(p)!==1?` · ${TR.speedText(TR.speedOf(p))}`:''}${from==='vocals'&&mdCount(p)?` · ${mdCount(p)} note${mdCount(p)===1?'':'s'}`:''}`:'no layers: the die deals them';
+  const sub=p._loading?(p._vslow?VC_SLOW:'rendering…'):L_.length?`${L_.length} layer${L_.length===1?'':'s'} · ${hops} hop${hops===1?'':'s'}${rests?` · ${rests} rest${rests===1?'':'s'}`:''}${recut?` · ${recut} layer${recut===1?'':'s'} re-cut`:''}${TR.speedOf(p)!==1?` · ${TR.speedText(TR.speedOf(p))}`:''}${from==='vocals'&&mdCount(p)?` · ${mdCount(p)} note${mdCount(p)===1?'':'s'}`:''}`:'no layers: the die deals them';
   const src=`<div class="mxsrc trsrc" title="hops between drum layers, a step at a time: each step plays its layer from that step's own place · ${sub}"><span class="sub">${sub}</span></div>`;
   const settings=`${skNum('sklen',id,'Length',[1,2,4,8,16].map(l=>[l,`${l} bar${l===1?'':'s'}`]),n,'length: how many bars each layer is cut to from its song, and how long the sequence runs (a longer one repeats the steps, a shorter one cuts them; the density and run stay)',1)}
     <select data-skfrom="${id}" title="the stem its layers are: changing it deals new ones, the sequence stays">${SK_FROMS.map(x=>`<option value="${x}" ${from===x?'selected':''}>${ICON[skStem(x)]} ${skFromName(x)}</option>`).join('')}</select>

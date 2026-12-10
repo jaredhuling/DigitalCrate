@@ -285,6 +285,37 @@ def _contour_prepared(track, meta):
 prep.ON_PREPARED.append(_contour_prepared)
 
 
+def contour_up(limit=None):
+    """The vocals' pitch of the songs prepared before it was tracked on preparing (a Vocal Chopper or a Tune tracks a
+    song's once, on first use: about a minute a song), so none waits for it (stems --contour-only)."""
+    import json, time
+    from ..memguard import breathe
+    songs = []
+    for f in sorted(core.DIR.glob("t*/meta.json")) if core.DIR.exists() else ():
+        v = f.with_name("vocals.flac")
+        if v.exists() and not v.with_name(f"vocals-f0v{CONTOUR_V}.npy").exists():
+            try:
+                songs.append((int(f.parent.name[1:]), json.loads(f.read_text())))
+            except (OSError, ValueError):
+                continue
+    songs = songs[:limit]
+    print(f"TASK tracking the vocals' pitch of {len(songs)} prepared songs", flush=True)
+    made = 0
+    for k, (tid, m) in enumerate(songs, 1):
+        breathe()
+        start = time.monotonic()
+        try:
+            contour(tid, "vocals")
+            made += 1
+            print(f"    {m.get('artist')} - {m.get('title')}: {time.monotonic() - start:.1f} s", flush=True)
+        except Exception as e:
+            print(f"    {m.get('artist')} - {m.get('title')}: {str(e)[:100]}", flush=True)
+        if k % 10 == 0 or k == len(songs):
+            print(f"contour: {k}/{len(songs)} [{made} tracked]", flush=True)
+    print(f"TASK DONE the vocals' pitch tracked for {made} songs", flush=True)
+    return made
+
+
 def contour_ready(track, stem="vocals"):
     """True when the stem's contour is on disk and current (what contour() would read without tracking)."""
     source = core.DIR / f"t{int(track)}" / f"{stem}.flac"
