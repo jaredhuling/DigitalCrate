@@ -29,10 +29,10 @@ jobs:
         run: .venv/bin/python -m pytest -q
 
   ui:
-    # the app in a real browser, on a throwaway library mined from synthetic songs (tests/test_ui.py)
+    # the app in a real browser, on a throwaway library mined from synthetic songs (every test marked ui)
     if: ${{ !github.event.repository.private }}
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: System tools
@@ -56,4 +56,4 @@ jobs:
           uv pip install --python .venv/bin/python pytest playwright==1.55.0
           .venv/bin/python -m playwright install chromium
       - name: Browser tests
-        run: .venv/bin/python -m pytest -q --ui tests/test_ui.py
+        run: .venv/bin/python -m pytest -q --ui -m ui tests/   # (every browser test, in every file)
