@@ -41,13 +41,15 @@ def layer_key(role, part):
     """What a layer plays, whatever its settings: the song's bars, the sample, or the rack's pads and their steps.
     The page makes the same key (lyKey in studio.js), to show which tracks hold a favorite."""
     p, kind = part or {}, kind_of(role)
-    if kind == "stem":
+    if kind == "stem" and p.get("bounce"):   # (a bounced file is what it plays, whatever song it began in)
+        ident = ["bounce", p["bounce"]]
+    elif kind == "stem":
         ident = [p.get("track"), p.get("bar0"), p.get("n"), p.get("k") or 1, p.get("cut") or 0, p.get("xf") or 0,
                  p.get("pr") or 0] + (["back"] if p.get("back") else [])  # (backwards: another layer)
     elif kind == "sample":
         ident = [p.get("sample")]
     elif kind == "skip":
-        ident = [p.get("from") or "drums"] + [[x.get("track"), x.get("bar0"), x.get("n"), x.get("k") or 1] + ([x["order"]] if x.get("order") else [])
+        ident = [p.get("from") or "drums"] + [[x.get("track"), x.get("bar0"), x.get("n"), x.get("k") or 1] + ([x["order"]] if x.get("order") else []) + (["bounce", x["bounce"]] if x.get("bounce") else [])
                                             for x in p.get("loops") or []] + [p.get("seq") or [], p.get("res")]
     else:
         ident = [[x.get("sample"), sorted(x.get("steps") or [])] for x in p.get("pads") or []]
@@ -152,3 +154,72 @@ def remove(layer_id, con=None):
     n = con.execute("DELETE FROM mash_layers WHERE id=?", (int(layer_id),)).rowcount
     con.commit()
     return n
+
+
+# a new Step Slicer's start, per stem ("Save as default for <stem> slicers"): settings only, never audio or steps
+SKIP_DEFAULT_KEYS = ("count", "n", "res", "run", "density", "db", "fx", "var")
+
+
+KIND_SOURCE_KEYS = ("plen", "n", "track", "sample", "bar0", "k", "off", "ct", "cut", "xf", "loops", "seq", "chops", "vsig", "nst", "coff",
+                    "ccond", "cond", "pads", "pitch", "pseed", "wauto", "artist", "title", "why", "bars", "imp", "handChops",
+                    "trim", "steps", "pr", "semis", "bounce", "order", "kit", "hk", "hup", "rseed", "cnotes", "ctgt", "acc",
+                    "stem", "from", "lock", "mute", "solo", "since", "every")
+
+
+def kind_defaults(con=None):
+    """-> {kind: settings} for every kind of track with a saved start (a new track of that kind starts from it)"""
+    con = _con(con)
+    out = {}
+    for r in con.execute("SELECT key, data FROM mash_defaults WHERE key LIKE 'kind:%'"):
+        try:
+            out[r["key"][5:]] = json.loads(r["data"])
+        except ValueError:
+            pass
+    return out
+
+
+def save_kind_default(kind, data, con=None):
+    """Replace a kind's saved start with the settings given (a track's own: never its sources, chops or notes); data
+    None: it goes (back to the built-in start). -> the settings kept"""
+    kind = str(kind or "").strip()
+    if not kind:
+        raise ValueError("a kind of track")
+    con = _con(con)
+    if data is None:
+        con.execute("DELETE FROM mash_defaults WHERE key = ?", ("kind:" + kind,))
+        con.commit()
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("its settings")
+    keep = {k: v for k, v in data.items() if k not in KIND_SOURCE_KEYS and not str(k).startswith("_") and v is not None}
+    con.execute("INSERT INTO mash_defaults (key, data, updated_at) VALUES (?,?,datetime('now')) "
+                "ON CONFLICT(key) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                ("kind:" + kind, json.dumps(keep)))
+    con.commit()
+    return keep
+
+
+def skip_defaults(con=None):
+    """-> {stem: settings} for every stem that has a saved default"""
+    con = _con(con)
+    out = {}
+    for r in con.execute("SELECT key, data FROM mash_defaults WHERE key LIKE 'skip:%'"):
+        try:
+            out[r["key"][5:]] = json.loads(r["data"])
+        except ValueError:
+            pass
+    return out
+
+
+def save_skip_default(stem, data, con=None):
+    """Replace the stem's default with the settings given (only the known keys). -> the settings kept"""
+    stem = str(stem or "").strip()
+    if not stem or not isinstance(data, dict):
+        raise ValueError("a stem and its settings")
+    keep = {k: data[k] for k in SKIP_DEFAULT_KEYS if data.get(k) is not None}
+    con = _con(con)
+    con.execute("INSERT INTO mash_defaults (key, data, updated_at) VALUES (?,?,datetime('now')) "
+                "ON CONFLICT(key) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                ("skip:" + stem, json.dumps(keep)))
+    con.commit()
+    return keep
