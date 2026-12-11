@@ -1,6 +1,6 @@
 # Plan: one component library for the Mashup
 
-Status: proposed. Nothing is built. Each phase below ships on its own and leaves the app working.
+Status: phase 0 is done (see "What phase 0 found"). Each phase below ships on its own and leaves the app working.
 
 ## The problem
 
@@ -129,6 +129,48 @@ Shift, areas, Tune, melody and wheel as one card with parts a kind turns on. Tun
 
 With the above, new combinations are declarations: a chopper on any stem, keys and MIDI on the rack and slicer, a
 slicer whose layers are library samples, a one-shot with a drawn melody.
+
+## What phase 0 found
+
+Phase 0 added `tests/test_kind_pins.py` (server: each kind's render, cache name, key fields and signature) and
+`tests/test_kind_roundtrip.py` (page: each kind through reload, named save, undo, snapshots and defaults). Set
+`PIN_RECORD=1` to print the pinned server values when one is changed on purpose. The bounced slicer layer missing from
+the "chops" Live export is fixed.
+
+Bugs the tests found, marked as expected failures until fixed (good loose ends to pick up):
+
+- **Undo leaves settings behind.** `eq8`, `fxOrder`, a spliced stem's `speed` and the rack's `run` and `density` are
+  missing from `UNDO_OPT`, and `partId` leaves out a slicer's loops.
+- **"Save as default" stores runtime fields** (`buf`, `sid`, `sub`, `cat`, `dur`, `key`, `fit` and more), because
+  `KD_SOURCE` lists what to leave out instead of what to keep. A new stem track from such a default throws a page
+  error, and a new pad can hang the page.
+- **A mix with a Vocal Chopper opens as "unsaved"**: the dirty check counts `ctgt`, which is worked out after the
+  material loads.
+
+Smaller gaps, not yet under test:
+
+- Server signatures (`_skip_sig`, `part_sig`) ignore `bounce`; the page's include it. `same_audio` for stems ignores
+  Tune.
+- The page's `partSig` and `sameAudio` lack `bounce`, `half` and the rack's `fill`, `vary` and `drift`; `sig()` lacks
+  `half` and `speed`.
+- The render reads a slicer's `cond` only as a list; the chops export also takes a dict.
+- A slicer's `formant` is saved only with a melody. A default cannot say "none". `mxsldefault` looks unreachable.
+- A chopper saved with the old `autotune:false` comes back with Tune on.
+- Duplicate shares nested objects with the original.
+
+What phase 1 should take from this:
+
+- Field lists are in well over 20 places on the page, not 8: `mixNow`, `sig()`, `restore()`, three copies of the
+  mix-level load, `UNDO_OPT`, `partId`, `kdCapture`, `skdCapture`, five keep-lists used when a part is replaced,
+  history, snapshots, Layers, the play strip's requests, and the signature and request builders.
+- The server has about 12 file caches (`render.cached` and its `-f`, `-t`, `-b` suffixes, `cl-`, `os-`, `bn-`, `rk-`,
+  `sk-`, `sl-`, `vc-`, `vcs-`, `-sh`) and 8 signature builders (`strip.part_sig`, `_skip_sig`, `_skip_vsig`,
+  `_rack_sig`, `same_audio`, `vchop.chopper_fields`, the export's `fx_sig`, `slicetune.skip_fx_sig`).
+- The kind table should list the settings a kind keeps (an allow-list), and mark worked-out fields such as `ctgt` as
+  derived so they stay out of the dirty check.
+- Some keys count fields the render never reads (every rack pad field, a rack's `pseed`, a straight groove on a
+  slicer). Harmless; a merge should not change them by accident, since that would orphan cached renders.
+- `slicer_live._layer_audio` is a second copy of the slicer's per-layer render. It merges with `skip_loop` in phase 5.
 
 ## Order and size
 

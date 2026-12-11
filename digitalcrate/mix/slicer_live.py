@@ -77,6 +77,11 @@ def _plays(p, s, t):
     return slicetune.skip_step_pass(c, tr["seed"], t, s, tr["fill"])["plays"]
 
 
+def _sounds(q):
+    """Whether a layer has audio to play: a song's bars, or a bounce (a library loop, which may have no song)."""
+    return bool(q.get("bounce")) or q.get("track") is not None
+
+
 def _chance(x, default=1.0):
     try:
         return max(0.0, min(1.0, float(default if x is None else x)))
@@ -119,7 +124,7 @@ def plan(p, ok=None):
     for t in range(P):
         for s in range(steps):
             i = seq[s] if s < len(seq) else None
-            if isinstance(i, bool) or not isinstance(i, (int, np.integer)) or not 0 <= i < len(loops) or loops[i].get("track") is None:
+            if isinstance(i, bool) or not isinstance(i, (int, np.integer)) or not 0 <= i < len(loops) or not _sounds(loops[i]):
                 continue
             i = int(i)
             c = chop_at(i, s)
@@ -157,7 +162,7 @@ def plan(p, ok=None):
                         hits.append(dict(t=t0 + j * sb / k, len=sb / k * 0.9, layer=i, chop=c, step=s, kind="stut", prob=w * fw))
             if w < 1 and ok is not None:   # (the chance misses: another layer that sounds here plays instead)
                 q = next((q for q in slicetune.skip_alt_order(seed, t, s, len(loops))
-                          if q != i and loops[q].get("track") is not None and chop_at(q, s) >= 0 and ok(q, s)), None)
+                          if q != i and _sounds(loops[q]) and chop_at(q, s) >= 0 and ok(q, s)), None)
                 if q is not None:
                     hits.append(dict(t=t0, len=sb * 0.98, layer=q, chop=chop_at(q, s), step=s, kind="", prob=1 - w))
     hits = _felt(p, hits, seq, steps, sb)
@@ -181,16 +186,20 @@ def _felt(p, hits, seq, steps, sb):
 
 
 def _layer_audio(p, i, bpm, groove=None, key=None):
-    """Layer i's loop as the audio render plays it (loops.skip_loop's loop_of: rendered at the tempo, level-matched), a
-    (2, N) float32; None when it cannot be rendered. A vocals slicer with a drawn melody has the loop cut in and sung to
-    pass 0 of the melody (slicetune.skip_tuned); its chops are then in step order, so the second value is True."""
+    """Layer i's loop as the audio render plays it (loops.skip_loop's loop_of: rendered at the tempo, level-matched; a
+    bounced layer, the bounce at the tempo and in the key), a (2, N) float32; None when it cannot be rendered. A vocals
+    slicer with a drawn melody has the loop cut in and sung to pass 0 of the melody (slicetune.skip_tuned); its chops
+    are then in step order, so the second value is True."""
     import soundfile as sf
     from . import loops as L
     n, res, loops, seq, frm = L._skip_shape(p)
     q = loops[i]
     try:
-        f = L.render(q["track"], "drums" if frm == "low" else frm, q["bar0"], n, float(bpm), float(q.get("semis") or 0),
-                     q.get("k") or 1, with_tops=False if frm == "drums" else None, groove=groove)
+        if q.get("bounce"):   # (as skip_loop plays it: the bounce as it was made, not its song's bars)
+            f = L.bounce_render(q["bounce"], float(bpm), key or p.get("key"))
+        else:
+            f = L.render(q["track"], "drums" if frm == "low" else frm, q["bar0"], n, float(bpm), float(q.get("semis") or 0),
+                         q.get("k") or 1, with_tops=False if frm == "drums" else None, groove=groove)
         y, _ = sf.read(str(f), dtype="float32", always_2d=True)
     except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, IndexError, RuntimeError):
         return None, False
@@ -277,7 +286,7 @@ def build(p, bpm, parts, reg, dest, groove=None, key=None, label=""):
     base = " - ".join(x for x in (p.get("artist"), p.get("title")) if x) or "Step Slicer"
     audio, empty = {}, {}
     for i, q in enumerate(loops_):
-        if q.get("track") is None:
+        if not _sounds(q):
             continue
         y, tuned = _layer_audio(p, i, bpm, groove, key)
         if y is None:
