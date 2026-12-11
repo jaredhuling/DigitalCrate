@@ -3,6 +3,7 @@ import numpy as np
 
 from .. import songkeys
 from .core import DRUM_ROLES, NOTES
+from .common import pc_shift
 from .prep import library
 from .render import clean_cut, src_bars
 
@@ -31,7 +32,7 @@ def key_semis(m, target, bar0=None, ns=None, key=None):
     tpc, tsc = target
     if scale != tsc:
         tpc = (tpc + 9) % 12 if scale == "minor" else (tpc + 3) % 12
-    return ((tpc - pc + 6) % 12) - 6
+    return pc_shift(pc, tpc)
 
 
 def _part_key(m, p):

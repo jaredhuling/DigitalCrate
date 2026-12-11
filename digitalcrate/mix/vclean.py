@@ -12,6 +12,7 @@ import numpy as np
 
 from .. import config as C
 from . import core
+from .common import load_audio, song_bars
 
 VCLEAN_V = 2   # bump when the models, their order or what is done to them change (the file's name carries it; 2: the
 #               de-reverb softened, vclean_soft)
@@ -111,24 +112,8 @@ def vclean_loops(L, clean=None):
 
 def vclean_bars(track, bar0, n):
     """The song's bars of its clean vocals, cut as vchop._vocal_bars cuts the stem's, at the library's rate. -> (2, N)"""
-    import soundfile as sf
     from .prep import library
-    bt = library()[int(track)]["bars"]
-    nb = len(bt) - 1
-    bars = max(1, min(int(n), nb))
-    bar0 = max(0.0, min(float(bar0 or 0), nb - bars))
-    a, b = (float(np.interp(x, np.arange(len(bt)), bt)) for x in (bar0, bar0 + bars))
-    src = vclean_file(track)
-    info = sf.info(str(src))
-    y, sr = sf.read(str(src), start=int(a * info.samplerate), frames=max(1, int((b - a) * info.samplerate)), dtype="float32",
-                    always_2d=True)
-    y = np.ascontiguousarray(y.T)
-    if sr != C.SR:
-        from math import gcd
-        from scipy.signal import resample_poly
-        g = gcd(int(sr), int(C.SR))
-        y = resample_poly(y, int(C.SR) // g, int(sr) // g, axis=1).astype(np.float32)
-    return y
+    return song_bars(vclean_file(track), library()[int(track)]["bars"], bar0, n, C.SR)[0]
 
 
 def vclean_audio(q, y, n, tv=100):
@@ -217,13 +202,7 @@ def vclean_song(track):
     from .. import models
     from .core import _cache_output
     src = core.DIR / f"t{int(track)}" / "vocals.flac"
-    x, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    x = np.ascontiguousarray(x.T)
-    if sr != C.SR:
-        from scipy.signal import resample_poly
-        x = resample_poly(x, C.SR, sr, axis=1).astype(np.float32)
-    if x.shape[0] == 1:
-        x = np.repeat(x, 2, 0)
+    x = load_audio(src, C.SR, two=False)[0]
     tmp = C.DATA_DIR / "tmp_sep"
     tmp.mkdir(parents=True, exist_ok=True)
     cur, made = src, []

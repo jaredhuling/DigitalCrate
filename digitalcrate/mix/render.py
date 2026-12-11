@@ -9,6 +9,7 @@ import numpy as np
 from .. import basscond, config as C
 from . import core, prep
 from .core import _cache_output, DRUM_ROLES, PEAK_RATE, ROLES
+from .common import equal_power, fade_ends, octaves
 from .prep import library, PEAK_CEILING, TARGET_RMS, tops_prepared, tops_ready
 from .groove import OFF_GRID, song_map
 
@@ -247,7 +248,7 @@ def contour_fold(a):
         w = a[max(0, i - TUNE_FOLD):min(n, i + TUNE_FOLD + 1)]
         med = float(np.median(w[np.isfinite(w)]))
         d = a[i] - med
-        k = float(np.floor(d / 12 + 0.5))
+        k = float(octaves(d))
         if abs(d) > 6 and abs(d - 12 * k) <= 3:   # (an octave off, give or take 3: not a real leap of a fifth or a sixth)
             out[i] = a[i] - 12 * k
     return out
@@ -620,16 +621,11 @@ def render(track, stem, bar0, n, bpm, semis=0.0, k=1, *, legacy=False, with_tops
             for y, L in events:
                 y = y[:, :L].copy()
                 f = min(int(0.002 * C.SR), L // 2)  # 2 ms in and out of every piece: a join never clicks
-                if f:
-                    ramp = np.linspace(0, 1, f, dtype=np.float32)
-                    y[:, :f] *= ramp
-                    y[:, -f:] *= ramp[::-1]
-                out.append(y)
+                out.append(fade_ends(y, f, f))
             return np.concatenate(out, axis=1)
         # crossfaded: every piece fades in over X and runs X past its end (the song's own next moments) fading out,
         # under the piece that follows; the last one's tail lands on the start, where the loop comes round
-        t = np.linspace(0, np.pi / 2, X, dtype=np.float32)
-        fin, fout = np.sin(t), np.cos(t)  # equal power
+        fin, fout = equal_power(X)
         out, o = np.zeros((2, total), np.float32), 0
         for y, L in events:
             y = y.copy()
@@ -665,8 +661,7 @@ def render(track, stem, bar0, n, bpm, semis=0.0, k=1, *, legacy=False, with_tops
         ratio, o = N / max(1, S), lambda s: int(round(s * N / L))
         X = min(int(0.03 * C.SR), min(o(b) - o(a) for a, b, _ in runs) // 2)
         ctx = int(0.15 * C.SR)
-        t = np.linspace(0, np.pi / 2, X, dtype=np.float32)
-        fin, fout = np.sin(t), np.cos(t)
+        fin, fout = equal_power(X)
         out = np.zeros((y.shape[0], N), np.float32)
         for a, b, r in runs:
             oa, ob = o(a), o(b)
@@ -750,9 +745,7 @@ def render(track, stem, bar0, n, bpm, semis=0.0, k=1, *, legacy=False, with_tops
             y *= tame(ref * level)
     if not warp:  # (a warped loop comes round at its first anchor, faded there by fit_groove)
         f = int(0.002 * C.SR)  # 2 ms in and out: the loop point never clicks
-        ramp = np.linspace(0, 1, f, dtype=np.float32)
-        y[:, :f] *= ramp
-        y[:, -f:] *= ramp[::-1]
+        fade_ends(y, f, f)
     with _cache_output(out) as tmp:
         sf.write(str(tmp), y.T, C.SR, subtype="PCM_16")
     return out

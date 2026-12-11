@@ -15,6 +15,7 @@ import json
 import math
 
 from .core import rvb_clean
+from .kinds import CHOPPER, is_rack, is_shot, is_skip, js_true as _js, RACK_PAD_MORE, slicer_kind
 
 MAX_SNAPS = 16                                                         # BL.MAX_SNAPS
 LETTERS = "".join(chr(65 + k) for k in range(MAX_SNAPS))               # BL.LETTERS: a snapshot's letter, A to P
@@ -39,17 +40,6 @@ CUT_S = 0.03           # a cut's ramp, in seconds (the page sets the gain with a
 STEP = 0.25            # beats between automation breakpoints along a curve
 
 
-def _js(v):
-    """JavaScript truthiness (an empty list or dict is true there)."""
-    if v is None or v is False:
-        return False
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return v == v and v != 0
-    if isinstance(v, str):
-        return v != ""
-    return True
-
-
 def _or(v, d):
     return v if _js(v) else d
 
@@ -70,30 +60,23 @@ def hold_of(x):
         return 8
 
 
-def _is_rack(p):
-    return bool(p) and p.get("track") is None and isinstance(p.get("pads"), list)
-
-
-def _is_skip(p):
-    return bool(p) and p.get("track") is None and isinstance(p.get("loops"), list)
-
-
 def _skip_plays(p):
-    if not _is_skip(p):
+    if not is_skip(p):
         return False
     loops, seq = p["loops"], p.get("seq") or []
-    if p.get("from") == "vocals":   # (a Vocal Chopper: its steps play chops, one of its loops' material being there)
+    if slicer_kind(p) == CHOPPER:   # (a Vocal Chopper: its steps play chops, one of its loops' material being there)
         return any(loops) and any(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in seq)
     return any(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(loops) and loops[i] for i in seq)
 
 
 def _skip_sig(p):
     loops = [[x.get("track"), x.get("bar0"), x.get("n"), _or(x.get("k"), 1), _or(x.get("semis"), 0)] + ([x["order"]] if x.get("order") else [])
+             + (["bounce", x["bounce"]] if x.get("bounce") else [])   # (a bounced layer plays its file, not its song's bars: BL.skipSig)
              for x in (y or {} for y in p["loops"])]
     mel = [["pitch", p.get("pitch"), _or(p.get("pseed"), 1), _or(p.get("formant"), "keep")]] if p.get("pitch") else []   # (a drawn melody: other audio)
     v = _skip_vsig(p)
     vc = []
-    if p.get("from") == "vocals":   # (a Vocal Chopper: its chops, wheel and Tune are other audio)
+    if slicer_kind(p) == CHOPPER:   # (a Vocal Chopper: its chops, wheel and Tune are other audio)
         from .vchop import chopper_fields
         vc = [["vchop", chopper_fields(p)]] + ([["clean", False]] if p.get("clean") is False else [])   # (its songs as they are, not cleaned: other audio)
     return json.dumps([_or(p.get("from"), "drums"), loops, _or(p.get("seq"), []), _or(p.get("res"), 16), _or(p.get("n"), 1)] + mel
@@ -116,29 +99,24 @@ def _skip_vsig(p):
     return [v.get("cond"), v.get("fill", 0), v.get("vary", 0), v.get("drift", 0), skip_track(p)["seed"], plen]
 
 
-def _is_shot(p):
-    return bool(p) and p.get("track") is None and not isinstance(p.get("pads"), list) and _js(p.get("sample"))
-
-
 def _rack_plays(p):
-    return _is_rack(p) and any(x and _js(x.get("sample")) and len(x.get("steps") or []) and not _js(x.get("mute")) for x in p["pads"])
+    return is_rack(p) and any(x and _js(x.get("sample")) and len(x.get("steps") or []) and not _js(x.get("mute")) for x in p["pads"])
 
 
 def audible(p):
     """BL.audible: there, not muted, holding a song part, a rack with something to play or a one-shot track with steps."""
     return bool(p) and p.get("mute") is not True and (p.get("track") is not None or _rack_plays(p) or _skip_plays(p)
-                                                     or (_is_shot(p) and len(p.get("steps") or []) > 0))
+                                                     or (is_shot(p) and len(p.get("steps") or []) > 0))
 
 
 def _rack_more(x):
-    keys = ("label", "flam", "tune", "start", "end", "decay", "choke", "takes", "pins", "order", "seed", "cond")
     def kept(v):   # (as the page's filter: null, "", the number 0 and an empty list or object are left out; false is kept)
         if v is None or v == "" and isinstance(v, str):
             return False
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return v != 0
         return not (isinstance(v, (list, dict)) and not v)
-    return [[k, x[k]] for k in keys if kept(x.get(k))]
+    return [[k, x[k]] for k in RACK_PAD_MORE if kept(x.get(k))]
 
 
 def _rack_sig(p):
@@ -154,7 +132,7 @@ def _harm_amt(p):
 
 def part_sig(p):
     """BL.partSig: everything a one-shot track sets (two parts with the same are the same audio and the same mix)."""
-    if _is_skip(p):
+    if is_skip(p):
         return json.dumps(["skip", _skip_sig(p), _js(p.get("mute")), _or(p.get("db"), 0),
                            _or(p.get("eq"), [0, 0, 0]), _or(p.get("dly"), 0), _or(p.get("dt"), "1/8"), 0.35 if p.get("fb") is None else p.get("fb"),
                            p.get("eqOn") is not False, p.get("dlyOn") is not False, _or(p.get("rev"), 0), p.get("revOn") is not False])
@@ -203,14 +181,24 @@ def _pr_key(pr):
     return [[a, b, s] for a, b, s in (pr or [])]
 
 
+def _tune_sig(p):
+    """A Vocals track's Tune as what it does (TR.tuneSig): (strength, glide), None when it is off. Only a stem that
+    can be tuned (render.TUNABLE) has one: Tune does nothing to another's audio."""
+    from .render import TUNABLE
+    t = p.get("tune")
+    if p.get("stem") not in TUNABLE or not isinstance(t, dict) or _js(t.get("off")) or not _num(t.get("amt")) > 0:
+        return None
+    return _num(t.get("amt")), _num(t.get("spd"))
+
+
 def same_audio(a, b):
     """BL.sameAudio: the same audio on both sides (one voice keeps looping; its level and effects glide)."""
-    if _is_shot(a) or _is_shot(b):
-        return audible(a) and audible(b) and _is_shot(a) and _is_shot(b) and a.get("stem") == b.get("stem") and part_sig(a) == part_sig(b)
-    if _is_skip(a) or _is_skip(b):
-        return audible(a) and audible(b) and _is_skip(a) and _is_skip(b) and _skip_sig(a) == _skip_sig(b) and _tenv(a.get("tenv")) == _tenv(b.get("tenv"))
-    if _is_rack(a) or _is_rack(b):
-        return audible(a) and audible(b) and _is_rack(a) and _is_rack(b) and _rack_sig(a) == _rack_sig(b)
+    if is_shot(a) or is_shot(b):
+        return audible(a) and audible(b) and is_shot(a) and is_shot(b) and a.get("stem") == b.get("stem") and part_sig(a) == part_sig(b)
+    if is_skip(a) or is_skip(b):
+        return audible(a) and audible(b) and is_skip(a) and is_skip(b) and _skip_sig(a) == _skip_sig(b) and _tenv(a.get("tenv")) == _tenv(b.get("tenv"))
+    if is_rack(a) or is_rack(b):
+        return audible(a) and audible(b) and is_rack(a) and is_rack(b) and _rack_sig(a) == _rack_sig(b)
     semis = lambda p: _num(p.get("off")) + _num(p.get("ct")) / 100
     return (audible(a) and audible(b) and a.get("stem") == b.get("stem") and a.get("track") == b.get("track")
             and a.get("bar0") == b.get("bar0") and a.get("n") == b.get("n") and _or(a.get("k"), 1) == _or(b.get("k"), 1)
@@ -218,7 +206,7 @@ def same_audio(a, b):
             and semis(a) == semis(b) and (a.get("cut") or None) == (b.get("cut") or None) and _or(a.get("xf"), 0) == _or(b.get("xf"), 0)
             and _pr_key(a.get("pr")) == _pr_key(b.get("pr")) and _or(a.get("fadein"), 0) == _or(b.get("fadein"), 0)
             and _or(a.get("fadeout"), 0) == _or(b.get("fadeout"), 0) and _js(a.get("back")) == _js(b.get("back"))
-            and _tenv(a.get("tenv")) == _tenv(b.get("tenv")))
+            and _tenv(a.get("tenv")) == _tenv(b.get("tenv")) and _tune_sig(a) == _tune_sig(b))
 
 
 def strip_rows(A, B):

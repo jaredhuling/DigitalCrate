@@ -19,6 +19,7 @@ import re
 import numpy as np
 
 from .. import config as C
+from .common import octaves
 from .groove import OFF_GRID, song_map
 from .prep import library
 from .render import GROOVE_TOL, contour, half_bar, src_bars
@@ -207,7 +208,7 @@ def pitch_anchor(hz, root):
         return None
     v = np.sort(v)
     m = v[(len(v) - 1) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
-    return float(root + 12 * np.floor((m - root) / 12 + 0.5))
+    return float(root + 12 * octaves(m - root))
 
 
 def key_root(key):
@@ -230,7 +231,7 @@ def chop_register(m):
     v = np.isfinite(out)
     if v.any():
         med = float(np.median(out[v]))
-        out[v] = out[v] - 12 * np.array([_js_round((x - med) / 12) for x in out[v]])
+        out[v] = out[v] - 12 * np.array([float(octaves(x - med)) for x in out[v]])
     return out
 
 
@@ -329,7 +330,7 @@ def _ratios(N, sr, m, hop, res):
         c = w * (tg - np.where(ok, d, 0))
         if md is not None:   # (a frame read an octave off the step's own pitch: corrected as the step is, never an octave jump)
             e = c - w * (tg - md)
-            k = np.floor(e / 12 + 0.5)
+            k = octaves(e)
             c = np.where((np.abs(e) > 6) & (k != 0) & (np.abs(e - 12 * k) <= 3), c - 12 * k, c)
         c = np.clip(c, -TUNE_MAXC, TUNE_MAXC)
         if md is not None:

@@ -2,6 +2,9 @@
 
 Each module imports only from the ones above it in MODULES:
     core          the folders (DIR, CACHE: read as core.DIR), the stems and roles, the database (core.connect)
+    kinds         what kind of track a part is (kind_of), and the fields each kind keeps (KINDS)
+    common        small parts the renders share: the audio loader, fades, the octave fold
+    hits          the one hit renderer: a pattern kind's hits (rack, one-shot, slicer, chopper) played into its loop
     ssmap         one Signalsmith Stretch following a time map (a C++ shim built with clang++): the groove warp's engine
     groove        a song's onsets and groove from its drums stem; the groove the mixer follows (target)
     prep          the library pass: library(), prepare(), tops, chords
@@ -24,5 +27,5 @@ Each module imports only from the ones above it in MODULES:
     live_export   export() to Ableton Live and where it writes
     saved         saved mixes
 """
-MODULES = ("core", "ssmap", "groove", "prep", "render", "slicetune", "align", "keys", "cycles", "deals", "dice", "pitch", "samples",
-           "fits", "loops", "vclean", "vchop", "breath", "strip", "slicer_live", "live_export", "saved")
+MODULES = ("core", "kinds", "common", "hits", "ssmap", "groove", "prep", "render", "slicetune", "align", "keys", "cycles", "deals", "dice",
+           "pitch", "samples", "fits", "loops", "vclean", "vchop", "breath", "strip", "slicer_live", "live_export", "saved")

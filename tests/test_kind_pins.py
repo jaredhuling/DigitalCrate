@@ -482,7 +482,9 @@ def test_each_kinds_signature_is_as_before():
     ("shot", dict(steps=[0]), False), ("shot", dict(off=3), False),
     ("rack", dict(db=-9), True), ("rack", dict(swing=0.4), False),
     ("skip", dict(db=-9), True), ("skip", dict(seq=[0] * 16), False), ("skip", dict(tenv=40), False),
-    ("skip", dict(loops=[dict(track=1, bar0=4, n=1, k=1, bounce="Loops/bounce.wav")]), True),   # (a layer's bounce is not in it)
+    # (a layer's bounce is in it since phase 1: it plays its file, not its song's bars, as the page's BL.skipSig has it;
+    # before, a strip export carried the old layer's audio into the snapshot that bounced it. Signatures name no file.)
+    ("skip", dict(loops=[dict(track=1, bar0=4, n=1, k=1, bounce="Loops/bounce.wav")]), False),
 ])
 def test_which_fields_tell_the_strip_a_track_changed(kind, change, same):
     from digitalcrate.mix import strip as S

@@ -2,6 +2,7 @@
 import numpy as np
 
 from .core import _db, PITCHED
+from .kinds import is_stem_sample
 from .prep import library
 from .render import clean_cut, clean_pr, half_bar, parse_cut, _pr_at, src_bars
 from .keys import (AVOID, CHORD, _chroma, CLASH, key_semis, LOOSE, OUT, parse_key, _parts, SCALE, _SCALE, _semis,
@@ -57,7 +58,7 @@ def cycle_harmony(state, n, lib=None):
 def _sample_slots(state, skip=None):
     """[(slot id, part)] of the one-shot and pad tracks that hold a sample."""
     return [(sid, p) for sid, p in (state.get("slots") or {}).items()
-            if p and p.get("sample") and not str(p["sample"]).startswith("stem:") and sid != skip]
+            if p and p.get("sample") and not is_stem_sample(p["sample"]) and sid != skip]
 
 
 def _slot_shift(p, target, con):
@@ -167,7 +168,7 @@ def _cycle_lines(state, skip=None, lib=None, con=None):
             tune.append(tq[0] + float(p.get("ct") or 0))
     shots = []   # stem parts turned into one-shots: heard where their hits fall, at the shift stored with them
     for sid, p in (state.get("slots") or {}).items():
-        if p and str(p.get("sample") or "").startswith("stem:") and sid != skip and sid in ear:
+        if p and is_stem_sample(p.get("sample")) and sid != skip and sid in ear:
             got = _shot_part(p["sample"])
             if got and got[0] in lib and got[1]["stem"] in PITCHED:
                 tq = known.get(got[0])

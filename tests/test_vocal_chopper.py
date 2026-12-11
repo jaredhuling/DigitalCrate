@@ -1885,8 +1885,16 @@ def test_undo_and_redo_take_a_choppers_edits_back_in_what_it_saves_shows_and_pla
         page.mouse.move(b["x"] + b["width"] / 2, b["y"] - 30, steps=6)
         page.mouse.up()
 
+    def note():
+        # (a click puts a note only on a step the chop doesn't play yet: on one it does, the click selects that note and
+        # nothing is saved. The pattern is dealt at random, so the step is looked up: a step of the first bar where chop
+        # 3 plays neither there nor beside it, from the bar's end)
+        k = page.evaluate(f"(()=>{{const s={P}.seq||[];for(let k=15;k>=0;k--)if(s[k]!==3&&s[k-1]!==3&&s[k+1]!==3)return k;return -1}})()")
+        assert k >= 0, "chop 3 plays all over the first bar"
+        page.locator(f'[data-skcell="{sid}:3:{k}"]').click()
+
     check(edge, "a chop's edge")
-    check(lambda: page.locator(f'[data-skcell="{sid}:3:15"]').click(), "a note", button=True)
+    check(note, "a note", button=True)
     check(pitch, "a chop's pitch")
     check(lambda: page.evaluate(f"CRATE.TR.set({SID},'vctrans',3)"), "Transpose", button=True)
     check(lambda: set_sknum(page, "vcbars", sid, 2), "Bars")

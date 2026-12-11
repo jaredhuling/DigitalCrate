@@ -178,20 +178,11 @@ def chained(js):
     return a if b is None else f"(p,id)=>{{({a})(p,id);((p)=>{b})(p,id)}}"
 
 
-# Round trips that lose a field today (found by these tests, left as they are: this file only pins behavior). Each is
-# an expected failure, strict, so the test says so when it is fixed.
-UNDO_OPT_GAP = ("undo keeps eq8 and fxOrder (and speed, and a rack's run and density) on a slot it keeps: they are "
-                "not in UNDO_OPT (studio.js), so a state without them can't take them off")
-DEFAULT_GAP = ("save as default copies the track's audio (buf, abufs) and what names its sample (sid, sub, cat, dur, key, "
-               "fit): kdCapture takes every field not in KD_SOURCE (studio.js)")
-KNOWN = {
-    ("undo_settings", k): UNDO_OPT_GAP for k in ("stem_loop", "spliced_stem_loop", "one_shot", "pad", "drum_rack", "step_slicer", "vocal_chopper")
-}
-KNOWN[("undo", "step_slicer")] = UNDO_OPT_GAP + " (a slicer's part is the same to undo's partId: its loops are not in it)"
-KNOWN[("opened_dirty", "vocal_chopper")] = (
-    "a mix with a Vocal Chopper shows unsaved changes once opened: sig() counts the chopper's ctgt, worked out from "
-    "its material, which has not loaded when openSaved takes savedSig")
-KNOWN.update({("default_only", k): DEFAULT_GAP for k in ("stem_loop", "spliced_stem_loop", "one_shot", "pad")})
+# Round trips that lose a field today, each an expected failure (strict, so the test says so when it is fixed): none
+# now. (Phase 0 found three, fixed in phase 1 by the kind table, TK in studio.js: undo left eq8, fxOrder, speed and a
+# rack's run and density behind and took a slicer's layers as settings; "Save as default" kept the track's audio and
+# what names its sample; a mix with a Vocal Chopper opened as unsaved, its dirty check counting the derived ctgt.)
+KNOWN = {}
 
 
 def known(request, built, what):
@@ -335,6 +326,35 @@ def test_the_track_is_built_with_its_fields_set(built):
     assert not missing, missing
 
 
+# the kind each built track is (CRATE.kindOf: a role, or vchop), and the mix bus's fields
+KIND_OF = {"stem_loop": "bass", "spliced_stem_loop": "vocals", "one_shot": "oneshot", "pad": "pad", "drum_rack": "rack",
+           "step_slicer": "skip", "vocal_chopper": "vchop"}
+
+UNDECLARED = """(id)=>{const C=CRATE,T=C.TK,M=C.MX,saved=JSON.parse(localStorage.getItem('dcStems')),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  if(id==null)return Object.keys(saved).filter(k=>!(k in T.bus)).map(k=>'the mix bus saves '+k);
+  const t=T[C.kindOf(id)]||T.stem,kinds=Object.values(T).filter(x=>x!==T.bus),bad=[];
+  // (save() writes some fields for every slot at their unset value, a stem's k on a rack: declared on another kind, at its default)
+  const ok=(k,v)=>k in t||kinds.some(x=>x[k]&&'def' in x[k]&&same(x[k].def,v));
+  for(const [k,v] of Object.entries(saved.slots[id]||{}))if(!ok(k,v))bad.push('save() writes '+k);
+  for(const [k,v] of Object.entries(C.MX.slots[id]||{}))if(k[0]!=='_'&&v!==undefined&&!ok(k,v))bad.push('the part holds '+k);
+  return bad}"""
+
+
+def test_every_field_a_track_saves_or_holds_is_declared_for_its_kind(built):
+    """The kind table (TK, studio.js) names every field save() writes for a track of this kind, and every field its part
+    holds while it plays (bar those starting with _, which are never saved): a new field has to be declared there, with
+    what it is, before save, undo, the dirty check and "Save as default" can treat it right."""
+    page, sid = built["page"], built["sid"]
+    bad = page.evaluate(UNDECLARED, sid)                         # (the part as the page has it: first, as dealt)
+    assert not bad, ", ".join(bad)
+    load(page, built["mix"])
+    if sid is not None:
+        assert page.evaluate("id=>[CRATE.kindOf(id),CRATE.kindOf(JSON.parse(localStorage.getItem('dcStems')).slots[id])]", sid) \
+            == [KIND_OF[built["kind"]]] * 2
+    bad = page.evaluate(UNDECLARED, sid)
+    assert not bad, ", ".join(bad)
+
+
 def test_the_track_comes_back_the_same_after_a_reload(built):
     page, before = fresh(built)
     assert_same(form(built["mix"], built["sid"]), before, "the first reload")
@@ -407,6 +427,26 @@ def test_a_mix_opened_from_a_named_save_shows_as_saved(built, request):
     assert page.evaluate("CRATE.MX.savedSig===CRATE.mxSig()")
 
 
+def test_a_mix_kept_by_an_older_page_still_shows_as_saved(built):
+    """The working mix as an older page kept it, its savedSig taken with what is worked out from the material (a
+    chopper's ctgt, out of the dirty check now): reloaded, it shows as saved once the material is in, and an edit after
+    still shows as unsaved."""
+    if built["kind"] != "vocal_chopper":
+        pytest.skip("only a chopper has a derived field in the dirty check")
+    page, _ = fresh(built)
+    assert page.evaluate("CRATE.mxSig(5,false,true)!==CRATE.mxSig()"), "the chopper has no ctgt: nothing to tell apart"
+    page.evaluate("()=>{CRATE.MX.savedSig=CRATE.mxSig(5,false,true);CRATE.mxSave()}")
+    page.reload()
+    page.wait_for_selector("#mxadd")
+    page.wait_for_function("!!window.CRATE&&!!CRATE.mxSync")
+    settle(page)
+    page.wait_for_function("!document.querySelector('#mxsave').classList.contains('dirty')", timeout=10000)
+    assert page.evaluate("CRATE.MX.savedSig===CRATE.mxSig()")
+    page.evaluate(f"async()=>{{CRATE.MX.slots[{json.dumps(built['sid'])}].db=-9;CRATE.mxSave()}}")
+    settle(page)
+    page.wait_for_function("document.querySelector('#mxsave').classList.contains('dirty')", timeout=10000)
+
+
 def test_undo_takes_the_track_back_to_as_dealt_and_redo_brings_every_field_back(built, request):
     """From the track as dealt, every field set in one step; ⌘Z takes all of them off again (the fields save() leaves
     out when unset are the ones UNDO_OPT has to delete), ⌘⇧Z puts them all back."""
@@ -433,6 +473,30 @@ def test_undo_takes_the_track_back_to_as_dealt_and_redo_brings_every_field_back(
     settle(page)
     assert_same(done, form(saved_mix(page), sid), "redo")
 
+
+# The track as save() writes it, as its history keeps it (snap, for ↶ ↷) and as Layers keeps it (lyPart), frozen here
+# as the page wrote each before the three shared their field lists: the page's own must come out the same, field for
+# field and in the same order (a saved mix's text, an undo step's, a layer's). The page's code as it was, run on its helpers.
+FROZEN = r"""(ids)=>{const C=CRATE,BLEND=window.BLEND,role=id=>C.MX.roles[id]||id,{rackPads,skipLoops,skFrom,skRun,skDens,skMelody,skVarOut}=C;
+  const refSave=(s,p)=>({stem:role(s),track:p.track,bar0:p.bar0,n:p.n,k:p.k||1,cut:p.cut&&p.cut.length?p.cut.map(c=>c.slice()):undefined,xf:p.cut&&p.cut.length&&p.xf||undefined,off:p.off||0,ct:p.ct||0,bars:p.bars,why:p.why,artist:p.artist,title:p.title,bounce:p.bounce||undefined,pads:rackPads(p),loops:skipLoops(p),from:p.loops?skFrom(p.from):undefined,seq:p.loops?(p.seq||[]).slice():undefined,res:p.loops?p.res||16:undefined,run:p.loops||p.pads&&p.run?skRun(p.run):undefined,density:p.loops||p.pads&&p.density!=null?skDens(p.density):undefined,ck:p.loops&&p.ck?1:undefined,rseed:(p.loops||p.pads)&&p.rseed||undefined,...(p.loops?skMelody(p):{}),...(p.loops||p.pads?skVarOut(p):{}),swing:p.pads&&p.swing||undefined,human:p.pads&&p.human||undefined,seed:p.pads&&p.seed||undefined,tall:p.pads&&p.tall||undefined,wide:p.pads&&p.wide||undefined,sample:p.sample,sid:p.sid,sub:p.sub,cat:p.cat,dur:p.dur,key:p.key,semis:p.semis,steps:p.steps,every:p.every,trim:p.trim||null,warp:p.warp||0,fin:p.fin||0,fout:p.fout||0,back:p.back||undefined,hold:p.hold||undefined,gate:p.gate&&Object.keys(p.gate).length?{...p.gate}:undefined,pr:p.pr&&p.pr.length?p.pr.map(x=>x.slice()):undefined,fit:p.fit,db:p.db||0,mute:!!p.mute,lock:!!p.lock,...BLEND.fxFields(p),eq:p.eq||[0,0,0],dly:p.dly||0,dt:p.dt||'1/8',fb:p.fb??0.35,eqOn:p.eqOn!==false,dlyOn:p.dlyOn!==false,rev:p.rev||0,revOn:p.revOn!==false,harm:p.harm==null?null:BLEND.harmAmt(p),hup:p.hup||undefined,legacyLoop:p.legacyLoop||undefined,kit:p.kit||undefined,hk:p.hk==='oct'?'oct':undefined,cond:p.cond||undefined,tune:p.tune?{...p.tune}:undefined,fadein:p.fadein||undefined,fadeout:p.fadeout||undefined,half:p.half||undefined,speed:p.speed||undefined,imp:p.imp||undefined,alignOff:p.alignOff||undefined,align:BLEND.alignOn(p)?{ms:+p.align.ms||0,pol:p.align.pol<0?-1:1}:undefined});
+  const refSnap=(id,p)=>({...BLEND.fxFields(p),stem:role(id),track:p.track,bar0:p.bar0,n:p.n,k:p.k||1,cut:p.cut&&p.cut.length?p.cut.map(c=>c.slice()):undefined,xf:p.cut&&p.cut.length&&p.xf||undefined,off:p.off||0,ct:p.ct||0,legacyLoop:!!p.legacyLoop,kit:p.kit||undefined,hk:p.hk==='oct'?'oct':undefined,cond:p.cond||undefined,tune:p.tune?{...p.tune}:undefined,artist:p.artist,title:p.title,bars:p.bars,why:p.why,alt:p.alt||null,bounce:p.bounce||undefined,pads:rackPads(p),loops:skipLoops(p),from:p.loops?skFrom(p.from):undefined,seq:p.loops?(p.seq||[]).slice():undefined,res:p.loops?p.res||16:undefined,run:p.loops||p.pads&&p.run?skRun(p.run):undefined,density:p.loops||p.pads&&p.density!=null?skDens(p.density):undefined,ck:p.loops&&p.ck?1:undefined,rseed:(p.loops||p.pads)&&p.rseed||undefined,...(p.loops?skMelody(p):{}),...(p.loops||p.pads?skVarOut(p):{}),swing:p.pads&&p.swing||undefined,human:p.pads&&p.human||undefined,seed:p.pads&&p.seed||undefined,tall:p.pads&&p.tall||undefined,wide:p.pads&&p.wide||undefined,sample:p.sample,sid:p.sid,sub:p.sub,cat:p.cat,dur:p.dur,key:p.key,steps:(p.steps||[]).slice(),every:p.every,trim:p.trim?p.trim.slice():null,warp:p.warp||0,fin:p.fin||0,fout:p.fout||0,back:p.back||undefined,hold:p.hold||undefined,gate:p.gate&&Object.keys(p.gate).length?{...p.gate}:undefined,pr:p.pr&&p.pr.length?p.pr.map(x=>x.slice()):undefined,fadein:p.fadein||undefined,fadeout:p.fadeout||undefined,fit:p.fit,imp:p.imp,speed:p.speed||undefined});
+  const refLy=(id,p)=>{const o=refSnap(id,p);['fit','imp','alt','why'].forEach(k=>delete o[k]);
+  return Object.assign(o,{db:p.db||0,...BLEND.fxFields(p),eq:p.eq||[0,0,0],eqOn:p.eqOn!==false,dly:p.dly||0,dt:p.dt||'1/8',fb:p.fb??0.35,dlyOn:p.dlyOn!==false,rev:p.rev||0,revOn:p.revOn!==false,harm:p.harm==null?undefined:BLEND.harmAmt(p),hk:p.hk==='oct'?'oct':undefined,cond:p.cond||undefined,tune:p.tune?{...p.tune}:undefined,fadein:p.fadein||undefined,fadeout:p.fadeout||undefined,semis:p.sample?p.semis||0:undefined})};
+  C.mxSave();const saved=JSON.parse(localStorage.getItem('dcStems')).slots,bad=[];
+  for(const id of ids){const p=C.MX.slots[id];if(!p)continue;
+   const a=[JSON.stringify(refSave(id,p)),JSON.stringify(refSnap(id,p)),JSON.stringify(refLy(id,p))],b=[JSON.stringify(saved[id]),JSON.stringify(C.mxSnap(id,p)),JSON.stringify(C.lyPart(id,p))];
+   ['save','history','layers'].forEach((w,k)=>{if(a[k]!==b[k])bad.push(id+' '+w+': '+a[k]+' -> '+b[k])})}
+  return bad}"""
+
+
+def test_save_history_and_layers_write_the_track_as_before(built):
+    """Every track on the page, as dealt and with its fields set, written by save(), the track's history and Layers
+    exactly as the page wrote it before the three shared one field list (FROZEN)."""
+    page = built["page"]
+    for mix in (built["base"], built["mix"]):
+        load(page, mix)
+        bad = page.evaluate(FROZEN, page.evaluate("CRATE.MX.order"))
+        assert not bad, "\n".join(bad)
 
 # what undo's partId (studio.js) counts as the part: with these as they were, an undone slot is kept and only its settings
 # change (Object.assign, then UNDO_OPT's fields deleted when the older state had none)
@@ -493,6 +557,32 @@ def test_a_snapshot_recalled_brings_the_track_back_the_same(built):
     if built["sid"] is None:
         before, after = {"duck": before["duck"]}, {"duck": after["duck"]}
     assert_same(before, after, "a snapshot recalled")
+
+
+# every setting of a part (what is not runtime) changed in place, all the way down, on one part; -> the other's as JSON
+TOUCH = """([a,b])=>{const C=CRATE,M=C.MX,P=M.slots[a],Q=M.slots[b],T=C.TK[C.kindOf(a)]||C.TK.stem,
+  keys=Object.keys(P).filter(k=>k[0]!=='_'&&!(T[k]&&T[k].is.includes('R'))),
+  form=x=>JSON.stringify(keys.map(k=>[k,x[k]]),(k,v)=>k[0]==='_'?undefined:v),before=form(Q);
+  const walk=o=>{if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(walk);o.push('touched')}else{Object.entries(o).forEach(([k,v])=>{if(k[0]!=='_')walk(v)});o.touched=1}};
+  keys.forEach(k=>walk(P[k]));return [before,form(Q)]}"""
+
+
+def test_a_duplicate_is_a_copy_of_its_own(built):
+    """Duplicate makes a track the same as the first (but not kept on "all"), and a copy of its own: a setting changed
+    in place on the duplicate, however deep (an EQ band, a gate, a melody's note), leaves the first track as it was."""
+    if built["sid"] is None:
+        pytest.skip("the mix bus can't be duplicated")
+    page, before = fresh(built)
+    sid = built["sid"]
+    _menu_item(page, sid, "mxdup")
+    page.wait_for_function(f"(o=>o[o.indexOf({json.dumps(sid)})+1]&&!!CRATE.MX.slots[o[o.indexOf({json.dumps(sid)})+1]])(CRATE.MX.order)")
+    nid = page.evaluate(f"(o=>o[o.indexOf({json.dumps(sid)})+1])(CRATE.MX.order)")
+    settle(page)
+    page.evaluate("CRATE.mxSave()")
+    assert_same(dict(before, lock=False), form(saved_mix(page), nid), "a duplicate")
+    a, b = page.evaluate(TOUCH, [nid, sid])
+    assert a == b, "the first track changed with its duplicate"
+    load(page, built["mix"])
 
 
 # the fields "Save as default" keeps for a new track of the kind (KD_SOURCE, studio.js, leaves out what is dealt)

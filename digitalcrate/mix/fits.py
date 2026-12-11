@@ -5,6 +5,7 @@ import numpy as np
 
 from .. import basscond, songkeys
 from .core import _db, FEATURES, NOTES, PITCHED, _warn
+from .kinds import is_stem_sample
 from .prep import library
 from .groove import target
 from .render import clean_pr, _pr_at, PR_MAX, _pr_n
@@ -170,7 +171,7 @@ def _stem_area_fits(m, p, a, b, sh, cand, tgt):
 def _area_fits(con, state, slot, p, n, cand, bars, target):
     """The fit over these bars of the track's sample moved by each of cand semitones (as sample_fits fits it)."""
     sample = str(p.get("sample") or "")
-    if sample.startswith("stem:"):
+    if is_stem_sample(sample):
         got = _sample_chord(con, p, target)
         W, _ = cycle_target(state, n, skip=slot, con=con)
         if got is None or W is None:

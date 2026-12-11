@@ -21,6 +21,8 @@ from . import core
 from . import loops as LP
 from .loops import _amt, _feel_arr, feel_fields   # (the feel's fields: loops reads them too)
 from .core import _cache_output
+from .common import load_audio, octaves, ramp_down, ramp_up, song_bars
+from .hits import bend_read, CUT, Hit, LINEAR, mix_hits, tape, voice, WIN, write_loop  # noqa: F401  (bend_read: the wheel's, vchop.bend_read too)
 from .render import clean_tenv
 from .vclean import vclean_audio, vclean_loops
 from .slicetune import (_js_round, chop_register, skip_repeats, skip_fx_of, skip_fx_without, skip_cond_clean, contour_prep, key_root, pitch_clean, pitch_resolve_at, skip_conds, skip_passes,
@@ -155,29 +157,6 @@ def chop_glide(tgt, d, K, tune=True):
     return [sg * i for i in range(1, abs(n) + 1)]
 
 
-def bend_read(z, D, bend, steps, glide=0.0):
-    """z read as a hit bent by the wheel plays it (the page's detune): bend, the semitones a step of its run (chop_bend
-    of Record's line there), each step's change gliding over glide seconds (the Tune's Glide; 0: a hard step); D
-    samples, steps a step. -> z as heard (shorter when it runs out)"""
-    D = int(D)
-    if not D or not z.shape[1]:
-        return z[:, :0]
-    c = np.asarray(bend, np.float64)[np.minimum(len(bend) - 1, (np.arange(D) // float(steps)).astype(np.int64))]   # (a step's bend, sample by sample)
-    G = int(round(float(glide or 0) * C.SR))
-    for i in (np.flatnonzero(np.diff(c)) + 1 if G > 0 else ()):   # (each change: a glide)
-        a, b = c[i - 1], c[i]
-        e = min(D, i + G)
-        c[i:e] = a + (b - a) * (np.arange(1, e - i + 1) / G)
-        if e < D:
-            c[e:e + 1] = b
-    pos = np.concatenate([[0.0], np.cumsum(2.0 ** (c[:-1] / 12))])
-    pos = pos[pos <= z.shape[1] - 1]
-    i0 = np.floor(pos).astype(np.int64)
-    i1 = np.minimum(i0 + 1, z.shape[1] - 1)
-    fr = (pos - i0).astype(np.float32)
-    return (z[:, i0] * (1 - fr) + z[:, i1] * fr).astype(np.float32)
-
-
 def chop_note(sung, mel, wheel, K, tune=True):
     """What a hit sings (slicetune.js chopNote) -> {tgt: MIDI or None, shift: semitones from the chop as it is}."""
     try:
@@ -192,7 +171,7 @@ def chop_note(sung, mel, wheel, K, tune=True):
             raise ValueError
     except (TypeError, ValueError):
         return {"tgt": None, "shift": w}
-    base = K["root"] + 12 * np.floor((sung - K["root"]) / 12 + 0.5) + float(mel) if mel is not None and K else sung
+    base = K["root"] + 12 * octaves(sung - K["root"]) + float(mel) if mel is not None and K else sung
     if tune is not False and K:
         t = chop_snap(base + w, K)
         return {"tgt": t, "shift": _js_round((t - sung) * 100) / 100}
@@ -219,7 +198,7 @@ def chop_fold(s, med):
     detection an octave off reads as the performance it is part of. -> (folded, the octaves taken off in semitones)"""
     if s is None or med is None:
         return s, 0
-    o = 12 * _js_round((float(s) - float(med)) / 12)
+    o = 12 * float(octaves(float(s) - float(med)))
     return (_js_round((float(s) - o) * 100) / 100, int(o)) if o else (s, 0)
 
 
@@ -343,25 +322,8 @@ def sung_spans(y, sr=None, quiet=VC_QUIET, gap=VC_GAP, keep=VC_KEEP, rel=VC_REL,
 def _vocal_bars(track, bar0, n):
     """A song's bars of its vocals stem as they are: its own tempo and pitch (a chopper's chops play at their own speed;
     the song's bars only say where), at the library's rate. -> ((2, N) float32, seconds a bar)"""
-    import soundfile as sf
     from .prep import library
-    m = library()[int(track)]
-    bt = m["bars"]
-    nb = len(bt) - 1
-    bars = max(1, min(int(n), nb))
-    bar0 = max(0.0, min(float(bar0 or 0), nb - bars))
-    a, b = (float(np.interp(x, np.arange(len(bt)), bt)) for x in (bar0, bar0 + bars))
-    src = core.DIR / f"t{int(track)}" / "vocals.flac"
-    info = sf.info(str(src))
-    y, sr = sf.read(str(src), start=int(a * info.samplerate), frames=max(1, int((b - a) * info.samplerate)), dtype="float32",
-                    always_2d=True)
-    y = np.ascontiguousarray(y.T)
-    if sr != C.SR:
-        from scipy.signal import resample_poly
-        from math import gcd as _g
-        g_ = _g(int(sr), int(C.SR))
-        y = resample_poly(y, int(C.SR) // g_, int(sr) // g_, axis=1).astype(np.float32)
-    return y, (b - a) / bars
+    return song_bars(core.DIR / f"t{int(track)}" / "vocals.flac", library()[int(track)]["bars"], bar0, n, C.SR)
 
 
 def _song_start(track, bar0, n):
@@ -432,12 +394,9 @@ def spread_chops(scored, M, k, notes=None):
 def _loop_audio(q, n, bpm, key, groove):
     """A chopper's vocal loop: a song's bars as they are (_vocal_bars: its own tempo), or a bounced loop at the tempo;
     stereo float32. -> (y, seconds a bar), (None, None) when it cannot be."""
-    import soundfile as sf
     try:
         if q.get("bounce"):
-            f = LP.bounce_render(q["bounce"], float(bpm), key)
-            y, _ = sf.read(str(f), dtype="float32", always_2d=True)
-            y, bar = np.ascontiguousarray(y.T), 240.0 / float(bpm)
+            y, bar = load_audio(LP.bounce_render(q["bounce"], float(bpm), key))[0], 240.0 / float(bpm)
         else:
             y, bar = _vocal_bars(q["track"], q.get("bar0") or 0, n)
     except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, IndexError, RuntimeError):
@@ -499,8 +458,8 @@ def material(loops, n, res, bpm, key=None, groove=None, tenv=100, clean=None):
             seg = yc[:, a:b].astype(np.float32).copy()
             f = min(F, seg.shape[1] // 2)
             if f:
-                seg[:, :f] *= ((np.arange(f) + 0.5) / f).astype(np.float32)
-                seg[:, -f:] *= (1 - (np.arange(f) + 0.5) / f).astype(np.float32)
+                seg[:, :f] *= ramp_up(f)
+                seg[:, -f:] *= ramp_down(f)
             bits.append([i, c, c1, round(a / C.SR, 5), round(b / C.SR, 5), round(pos / C.SR, 5), round((pos + b - a) / C.SR, 5)])
             parts.append(seg)
             pos += b - a
@@ -741,14 +700,7 @@ def chop_audio(cache, mat, f0, hop, A, B, note, mode="keep"):
         m = chop_register(contour_prep(fz * 2.0 ** (-o / 12) if o else fz))   # (its contour in its song's octave, as its note is: chop_fold; one register for the chop)
         z = tune_bake(seg, C.SR, m, hop, {"tgt": [float(tgt)], "glide": [0], "prev": None}, mode)[:, A - A0:]
     elif shift:
-        r = 2.0 ** (shift / 12)
-        seg = mat[:, A:B]
-        n = int(np.floor((seg.shape[1] - 1) / r)) + 1 if seg.shape[1] else 0
-        x = np.arange(n) * r
-        i = np.minimum(np.floor(x).astype(np.int64), max(0, seg.shape[1] - 1))
-        j = np.minimum(i + 1, max(0, seg.shape[1] - 1))
-        fr = (x - i).astype(np.float32)
-        z = seg[:, i] * (1 - fr) + seg[:, j] * fr
+        z = tape(mat[:, A:B], shift, LINEAR)
     else:
         z = mat[:, A:B]
     z = np.ascontiguousarray(z, np.float32)
@@ -756,49 +708,23 @@ def chop_audio(cache, mat, f0, hop, A, B, note, mode="keep"):
     return z
 
 
-def hit_audio(z, D, f, vel=100, bend=None, steps=None, glide=0.0):
-    """A hit's audio, D samples at most, as it is placed: its chop's audio z (from its start), faded in from the line and
-    out over its last 4 ms; reverse: the whole chop read backwards from its end; stutter n: the first floor(D/n) of it
-    n times, each 0.8 of the last, with 2 ms fades (slicetune.skip_cut's). vel: its accent's velocity (100: as it is).
-    A hit sounds until its note ends (D) or its chop's audio does, whichever is first, faded over its last 5 ms only
-    (nothing is cut to a step; a chop's tail is its own). bend: the wheel's semitones a step
-    (bend_read, steps samples a step), none or all 0: as it is."""
+def chop_hit(z, D, f, vel=100, bend=None, steps=None, glide=0.0, at=0):
+    """A chopper's hit for the hit renderer (mix/hits.py), landing at frame `at`: its chop's audio z (from its start),
+    D samples at most, faded in from the line and out over its last 5 ms (WIN windows: nothing is cut to a step; a
+    chop's tail is its own); reverse: the whole chop read backwards from its end; stutter n: the first floor(D/n) of it
+    n times, each 0.8 of the last, with 2 ms windows and the 4 ms one at its end (slicetune.skip_cut's). vel: its
+    accent's velocity (100: as it is). bend: the wheel's semitones a step (bend_read, steps samples a step), none or
+    all 0: as it is."""
     X, XS = max(2, int(_js_round(VC_X * C.SR))), max(2, int(_js_round(VC_XS * C.SR)))
     st = skip_fx_of(f, "stutter")
-    if skip_fx_of(f, "reverse"):
-        z = z[:, ::-1]
-    if bend and any(bend) and steps:
-        z = bend_read(z, D, bend, steps, glide)
-    if st:
-        k = st.get("n") or 4
-        seg = max(1, D // k)
-        out = np.zeros((z.shape[0], D), np.float32)
-        for r in range(k):
-            a = r * seg
-            end = seg if r < k - 1 else D - r * seg
-            piece = z[:, :min(end, z.shape[1])].copy()
-            m = piece.shape[1]
-            if not m:
-                continue
-            w = np.ones(m, np.float32) * 0.8 ** r
-            i = np.arange(m)
-            if r > 0:
-                w = np.where(i < XS, w * (i + 0.5) / XS, w)
-            w = np.where(i >= end - XS, w * np.maximum(0, end - i - 0.5) / XS, w)
-            out[:, a:a + m] += piece * w
-        m = D
-        y = out
-    else:
-        m = min(D, z.shape[1])
-        y = z[:, :m].copy()
-    if not m:
-        return y[:, :0]
-    i = np.arange(m)
-    w = np.ones(m, np.float32)
-    w = np.where(i < X, w * (i + 0.5) / X, w)
-    XO = X if st else max(2, int(_js_round(VC_XO * C.SR)))
-    w = np.where(i >= m - XO, w * (m - i - 0.5) / XO, w)
-    return (y * w * (float(vel) / 100)).astype(np.float32)
+    return Hit(at=at, src=z, n=D, reverse=bool(skip_fx_of(f, "reverse")), bend=(bend, steps, glide) if bend and any(bend) and steps else None,
+               stutter=(st.get("n") or 4) if st else 0, gain=float(vel) / 100,
+               fade=(WIN, X, X if st else max(2, int(_js_round(VC_XO * C.SR))), XS))
+
+
+def hit_audio(z, D, f, vel=100, bend=None, steps=None, glide=0.0):
+    """A hit's audio, D samples at most, as it is placed (chop_hit, played on its own: hits.voice)."""
+    return voice(chop_hit(z, D, f, vel, bend, steps, glide))
 
 
 def chop_plan(p, bpm, groove=None, key=None):
@@ -898,7 +824,7 @@ def chop_plan(p, bpm, groove=None, key=None):
 
 def vchop_loop(p, bpm, out, groove=None, key=None):
     """A chopper's cycle as P passes in one loop (stereo float32 WAV at the library's rate): each pass's hits
-    (chop_plan) placed on their steps, each its chop as it sings (chop_audio), for its run's steps at most (hit_audio).
+    (chop_plan) placed on their steps, each its chop as it sings (chop_audio), for its run's steps at most (chop_hit, mix/hits.py).
     No material: one silent cycle. -> beats"""
     import soundfile as sf
     pl = chop_plan(p, bpm, groove, key)
@@ -907,15 +833,14 @@ def vchop_loop(p, bpm, out, groove=None, key=None):
         sf.write(str(out), np.zeros((int(round(n * 4 * 60.0 / float(bpm) * C.SR)), 2), np.float32), C.SR, subtype="FLOAT")
         return n * 4
     N, cyc, P = pl["N"], pl["cyc"], pl["P"]
-    mix, cache = np.zeros((2, N * P), np.float32), {}
+    cache, hits = {}, []
     for h in pl["hits"]:
         z = chop_audio(cache, pl["mat"], pl["f0"], pl["hop"], h["A"], h["B"], h["note"], pl["mode"])
         a0 = int(_js_round(h["s0"] * N / cyc))
         D = int(_js_round((h["s0"] + h["L"]) * N / cyc)) - a0
-        y = hit_audio(z, D, h["fx"], h.get("vel", 100), h.get("bend"), D / h["gsteps"] if h.get("gsteps") else N / cyc, pl.get("glide", 0))   # (a glide's steps: evenly over the hit)
-        at = h["k"] * N + a0
-        mix[:, at:at + y.shape[1]] += y[:, :max(0, N * P - at)]
-    sf.write(str(out), np.clip(mix, -1, 1).T, C.SR, subtype="FLOAT")
+        hits.append(chop_hit(z, D, h["fx"], h.get("vel", 100), h.get("bend"), D / h["gsteps"] if h.get("gsteps") else N / cyc,   # (a glide's steps: evenly over the hit)
+                             pl.get("glide", 0), at=h["k"] * N + a0))
+    write_loop(out, mix_hits(hits, N * P, CUT), "FLOAT")   # (on the grid: the groove is not followed, known; its last hits cut at the end)
     return pl["n"] * 4 * P
 
 

@@ -27,6 +27,7 @@ import numpy as np
 
 from .. import config as C
 from . import slicetune
+from .kinds import CHOPPER, slicer_kind
 
 STUTTER_N = 4
 NOTE_VEL = 100
@@ -186,38 +187,13 @@ def _felt(p, hits, seq, steps, sb):
 
 
 def _layer_audio(p, i, bpm, groove=None, key=None):
-    """Layer i's loop as the audio render plays it (loops.skip_loop's loop_of: rendered at the tempo, level-matched; a
-    bounced layer, the bounce at the tempo and in the key), a (2, N) float32; None when it cannot be rendered. A vocals
-    slicer with a drawn melody has the loop cut in and sung to pass 0 of the melody (slicetune.skip_tuned); its chops
-    are then in step order, so the second value is True."""
-    import soundfile as sf
+    """Layer i's loop as the audio render plays it (loops.skip_layer, which skip_loop plays: rendered at the tempo,
+    level-matched, its Transients; a bounced layer, the bounce at the tempo and in the key), a (2, N) float32; None when
+    it cannot be rendered. The second value says whether its chops come in step order (a sung loop): never for a Step
+    Slicer, whose chops are its loop's own (a drawn melody is a Vocal Chopper's: build_chopper)."""
     from . import loops as L
     n, res, loops, seq, frm = L._skip_shape(p)
-    q = loops[i]
-    try:
-        if q.get("bounce"):   # (as skip_loop plays it: the bounce as it was made, not its song's bars)
-            f = L.bounce_render(q["bounce"], float(bpm), key or p.get("key"))
-        else:
-            f = L.render(q["track"], "drums" if frm == "low" else frm, q["bar0"], n, float(bpm), float(q.get("semis") or 0),
-                         q.get("k") or 1, with_tops=False if frm == "drums" else None, groove=groove)
-        y, _ = sf.read(str(f), dtype="float32", always_2d=True)
-    except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, IndexError, RuntimeError):
-        return None, False
-    y = np.ascontiguousarray(y.T)
-    if y.shape[0] == 1:
-        y = np.repeat(y, 2, 0)
-    y = y[:2]
-    if not y.shape[1]:
-        return None, False
-    y = (y * L.skip_gain(y)).astype(np.float32)
-    if L.clean_tenv(p.get("tenv")) < 100:   # (Transients: the whole loop shaped before its chops, as skip_loop does)
-        y = L.transients_loop(y, L.C.SR, L.clean_tenv(p.get("tenv")))
-    mel = L._skip_melody(p, n * res)
-    if mel:
-        z = L.skip_tuned(y, q, frm, n * res, bpm, key or p.get("key"), L.skip_xin(frm), mel["pitch"], mel["pseed"],
-                         mel.get("formant", "keep"), groove=groove)
-        if z is not None:
-            return np.ascontiguousarray(z[:2]).astype(np.float32), True
+    y, _ = L.skip_layer(loops[i], frm, n, bpm, key or p.get("key"), groove, L.clean_tenv(p.get("tenv")))
     return y, False
 
 
@@ -275,7 +251,7 @@ def build(p, bpm, parts, reg, dest, groove=None, key=None, label=""):
     """A slicer slot's pads and notes. reg: the track's {pads, keys, files} shared by every section it plays in (a chop
     of the same loop is one pad). The layers' loops are written under parts. -> (notes [(beat, pad note, beats, velocity,
     probability)], beats), notes only for pads that could be made (a layer that cannot be rendered plays nothing)."""
-    if str(p.get("from") or "drums") == "vocals":   # (a Vocal Chopper: its own pads, its chops)
+    if slicer_kind(p) == CHOPPER:   # (a Vocal Chopper: its own pads, its chops)
         return build_chopper(p, bpm, parts, reg, dest, groove=groove, key=key)
     import soundfile as sf
     from ..ableton import BASE_NOTE

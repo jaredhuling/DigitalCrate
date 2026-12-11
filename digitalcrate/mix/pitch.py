@@ -5,6 +5,7 @@ import numpy as np
 
 from . import core
 from .core import _db, PITCHED, _warn
+from .kinds import is_stem_sample
 from .prep import library
 from .render import src_bars
 from .keys import SAMPLE_CLEAR_LOW, SAMPLE_CLEAR_T, _SCALE, target_key, _tone_masks
@@ -77,7 +78,7 @@ def _sample_chord(con, p, target):
     from .. import notes as NT
     from ..songkeys import parse
     sample = str(p.get("sample") or "")
-    if sample.startswith("stem:"):
+    if is_stem_sample(sample):
         got = _shot_part(sample)
         lib = library()
         if not got or got[0] not in lib or got[1]["stem"] not in PITCHED:
@@ -247,7 +248,7 @@ def _shot_line(con, p, target, bpm):
     if not steps:
         return None
     sample = str(p.get("sample") or "")
-    if sample.startswith("stem:"):
+    if is_stem_sample(sample):
         got, lib = _shot_part(sample), library()
         if not got or got[0] not in lib or got[1]["stem"] not in PITCHED:
             return None

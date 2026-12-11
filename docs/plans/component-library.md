@@ -1,6 +1,6 @@
 # Plan: one component library for the Mashup
 
-Status: phase 0 is done (see "What phase 0 found"). Each phase below ships on its own and leaves the app working.
+Status: phase 0 is done (see "What phase 0 found"); on the page, phase 1 and phase 2 are done (see "Phase 1 (page)" and "Phase 2 (page)"). Each phase below ships on its own and leaves the app working.
 
 ## The problem
 
@@ -171,6 +171,120 @@ What phase 1 should take from this:
 - Some keys count fields the render never reads (every rack pad field, a rack's `pseed`, a straight groove on a
   slicer). Harmless; a merge should not change them by accident, since that would orphan cached renders.
 - `slicer_live._layer_audio` is a second copy of the slicer's per-layer render. It merges with `skip_loop` in phase 5.
+
+## Phase 1 (page)
+
+- **The kind table.** `TK` in `studio.js` (just after `has`) declares every field of each kind once: the stem loop, the
+  one-shot (also vox and pad, which differ in how they are dealt, not in what they keep), the drum rack, the Step
+  Slicer, the Vocal Chopper and the Mix bus, with the every-track mix and effects fields shared. Each field has letters
+  for what it is (P part, I about the part, S setting kept by "Save as default", C the track's own content, D derived, R
+  runtime, K follows a new part) and, where it has one, its default. `tkF(kind, letters)` lists fields; `kindOf(x)` takes
+  a slot id or a part. A test fails when save() writes, or a part holds, a field its kind does not declare.
+- **Read from the table:** undo (`partId`, now with a slicer's layers; `UNDO_OPT`), "Save as default" (`kdCapture` an
+  allow-list of the kind's S fields; `kdFor` cleans an older default on read), the dirty check (`sig()` leaves out D
+  fields; a working mix kept by an older page is still taken as saved), the four keep-lists used when a part is replaced
+  (`tkKept`), and Duplicate (a copy of its own now, not sharing nested settings). The mix-level load is one copy, in
+  `restore()`.
+- **Save and history share one writer.** `mixNow` (what save() writes) and `snap()` (a track's ↶ ↷ history, and Layers
+  through `lyPart`) build a part from the same pieces: `partHead` (what it is and where it plays), `partInst` (an
+  instrument's pattern and settings) and `partShot` (a one-shot's sample and steps). Each keeps its own order and its
+  own small differences (history: no `semis`, `legacyLoop` as true or false, its own copies of `steps` and `trim`, and
+  `alt`), so a saved mix, an undo step and a layer are written exactly as before: `test_save_history_and_layers_write_the_track_as_before`
+  holds the three writers as they were and compares, field for field and in order, for every kind as dealt and as set.
+- **Kind guesses.** A part's kind told by its shape is two predicates beside `has`: `isRk(p)` (a drum rack: its pads)
+  and `isSk(p)` (a Step Slicer or Vocal Chopper: its loops); `skIsVC(p)` is `isSk` of vocals. `kindOf`, `has`,
+  `rackPads`, `skipLoops`, `skVarOut` and about 75 guards and branches across the mixer read them in place of `p.pads`
+  and `p.loops`. `isOS(id)` is `kindOf(id)` in the three one-shot kinds.
+- The three bugs phase 0 found are fixed and their expected failures are gone.
+
+Left as they are, and why:
+
+- **`sig()`'s part list** is positional and versioned: a saved mix's `savedSig` is compared with it, so any change in
+  what it lists or in what order marks old mixes unsaved. Its D fields already come from the table.
+- **`splitKits`'s copy list** migrates mixes from before v3 (a kit's Tops row): a historical shape that must not grow with
+  the table.
+- **`skdCapture`** is the per-stem slicer default ("Save as default for bass slicers"), in the server's own shape
+  (`count`, `n`, `res`, `run`, `density`, `db`, `fx`, `var`) and compared as text to tell an untouched slicer. Taking its
+  lists from the table would change what the server stores.
+- **The signatures twinned with the server** (`BL.skipSig`, `BL.rackSig`, `BL.sameAudio`, `BL.partSig`, `renderKey`,
+  `lyKey`): their text must not change, and BLEND has its own shape predicates (`BL.isRack`, `BL.isSkip`, `BL.isShot`,
+  with a `track == null` guard the mixer's do not have). Reading the table there adds risk and nothing else.
+- **`undoNote`'s `bare()`** strips three fields from the undo text by pattern (`imp`, `align`, `ck`). Taking "every I
+  or D field" from the table would also strip a song's name or bars, which undo counts today.
+- **`.sample`** is read for the sample itself nearly everywhere (to fetch, conform, label or star it); the few places
+  that ask "is it a one-shot" by it (an outcome record, a new one-shot keeping the old one's steps) read it on purpose:
+  a part's kind there is what it holds. `role(id)==='skip'` means a slicer slot of either kind (a chopper's role is
+  skip) and stays as it is; `role(id)==='rack'` is the slot's kind already.
+- Signatures are unchanged. `partSig` and `strip.part_sig` are twins, so a rack's `fill`, `vary` and `drift` or a
+  `bounce` go in on both sides at once. `half` is the fade editor's snap, not heard, so it is right that no signature
+  has it; a speed change moves `k`, `off` or a layer's `k`, which `sig()` already counts.
+
+## Phase 2 (page)
+
+- **One number widget.** `TR.numGestures(root, A)` holds the drag number's gestures once (press, drag up or right with
+  a 3 px threshold, a click that types a value 280 ms later so a double-click can still reset, double-click, arrow keys,
+  Esc while dragging) and `TR.typeBox` the box a value is typed into. `TR.num` (on `#list`) and `skNum` (on the whole
+  document) each pass what their kind of number does. The two still differ, each kept as it was, for a later choice:
+
+  | | `TR.num` | `skNum` |
+  |---|---|---|
+  | Value | a number in a range, set on the part (live as it moves for most) | an index over named values; a `change` event on release, as the select it replaced |
+  | Drag | the whole range over 220 px or 3 px a step, whichever is longer; ⇧ five times finer | 24 px a value; ⇧ 120 px |
+  | Arrow keys | ↑ ↓ | ↑ → up, ↓ ← down |
+  | A click | types a number (a comma is a decimal point, the step rounds it); none on numbers that name their values (a note, a time, Warble's length) | types a value, its name, or a number at its end; anything else is ignored |
+  | Double-click | its default, or the field's own reset (an EQ Eight band) | its default |
+  | Esc while dragging | also cancels a click about to type, and puts an EQ Eight band back | no more than the value |
+  | Listens on | `#list` | the document |
+  | Look | a level line under the number; its label when one is given; aria values are the range | no level line; its label only when asked; aria values are 1 to the count |
+
+  Neither has a wheel gesture.
+
+- **One device card.** `TR.card(key, body, on)` is the `trdev` card (dimmed `mxoff` when off) for the effects dock, the
+  pitch and Variations docks of the slicer and chopper, Tune, and the Mix bus.
+- **One track header.** `trSM` (solo and mute), `trVol` (the volume) and `trHist` (↶ ↷, what it steps through) are
+  written once for the four row builders: the stem and one-shot row, the rack's, the slicer's and the chopper's. The
+  rows keep their own sources, numbers and buttons.
+- **"Save as default"** stays two features: `kdCapture` (every kind, from the table) and `skdCapture` (the per-stem
+  slicer default, see above). `mxsldefault` is reachable: the slicer's ⋯ menu offers "Save as default for … slicers"
+  (not on a chopper), and `tests/test_slicer_defaults.py` uses it.
+- `tests/test_page_parts.py` pins the two numbers' gestures, the header's parts on every kind, and the device cards.
+
+Notes for phase 3 (splitting `studio.js`):
+
+- The Mashup is one block (`{let apiBusy=0, ...}` to the `window.CRATE` exports) whose function declarations are hoisted
+  through it: a redraw can run code far below the line being executed (Layers says so). A split file has to be loaded
+  before anything can call it, or be reached through hooks set at init, as `TR.init(hooks)` does.
+- Natural seams, each a run of lines with few ties out: the rack (`rackPads` to `rkSetCond`, the saved beats, the kit
+  finder), the Step Slicer (`skFrom` to `skipTick`, the lane and grid, `skSetCond`, the Variations dock), the Vocal
+  Chopper (the block after the slider gestures: `vcTick`, chops, keys, Record), melody (`md*`), Variations (`skVar*`,
+  `skTrack`, `skScope`, `skCondAt`), Layers (`ly*`), the Open dialog, and the save, undo and history core (`TK` to
+  `restore`, `snap`, `hpush`, `hgo`).
+- Shared hooks nearly every piece needs: `MX`, `role`, `kindOf`, `isRk`, `isSk`, `skIsVC`, `has`, `save`, `draw`,
+  `sync`, `hpush`, `api`, `AC`, `barLenM`, `toast`, `esc`, `TR`, `BLEND`, and the `CRATE` exports the tests read.
+- Risky: `const` names used above their line by hoisted functions (`skFrom` is declared, not const, for that reason;
+  `isRk`, `isSk` and `TK` are consts near the top, so they are safe only while they stay there); two local names
+  `kindOf` that shadow the kind function (a parameter of `acceptAudio`, and the list number's own helper); the
+  test hooks on `window.CRATE` (tests reach many internals by name).
+
+## Phases 1, 2 and 5 (server): done
+
+- `mix/kinds.py`: `kind_of`, `role_kind`, the `KINDS` table and the key field lists. The signature builders, the Live
+  export's branches and the rack, one-shot and slicer cache keys read it.
+- `mix/common.py`: `load_audio`, `song_bars`, `ramp_up` and `ramp_down`, `fade_ends`, `equal_power`, `octaves`,
+  `pc_shift`.
+- `mix/hits.py`: one hit renderer for the rack, one-shots and pads, the slicer and the chopper. Each kind keeps a
+  planner and its cache key. The kinds' differences are named options: fade (`MID`, `LINE`, `WIN`, `TAIL`), tape shift
+  (`REPITCH`, `INTERP`, `LINEAR`) and wrap (`ALL`, `ONCE`, `CUT`). Every render is sample for sample as before;
+  `tests/test_hit_pins.py` holds that.
+- The strip export's `same_audio` now counts Tune on vocals, and `_skip_sig` counts a layer's bounce.
+
+Still open on the server:
+
+- Groove for one-shots and choppers: add `hits.groove_shift` to each hit's start (and a groove argument and key part
+  for one-shots). Changes the sound; check by ear, then re-pin the two known-bug tests on purpose.
+- Choosing one fade, one tape shift and one wrap for every kind. Each changes samples.
+- A stem part's `bounce` in `BL.sameAudio` and `strip.same_audio` (fix both sides together); a dict `cond` in
+  `slicer_live._cond`; `layers.py` and `serve.py` still have their own kind vocabulary and field routing.
 
 ## Order and size
 
