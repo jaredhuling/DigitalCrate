@@ -4943,13 +4943,13 @@ def test_new_starts_a_fresh_mashup(site, page):
 
 
 def test_the_mashup_bar_is_one_row_and_the_mix_bus_closes_the_tracks(site, page):
-    """The bar, one row: Layers · ▶ play, tempo, key, groove · 🎲 all, ♥ favorites, 👍, 👎, the harmony fit · the mix's
-    name menu · ⇩ Ableton…, and nothing else. Whole song / Loops sit on the line above the first track, and the Mix bus
+    """The bar, one row: Layers · ▶ play, tempo, key, groove · 🎲 all, ♥ favorites, 👍, 👎, the harmony fit · ↶ ↷ and
+    the mix's name menu · ⇩ Ableton…, and nothing else. Whole song / Loops sit on the line above the first track, and the Mix bus
     row (FX on / off where a track has S and M, a line saying how it is set) is the last row, before the ＋."""
     _mixer(site, page)
     shown = page.evaluate("""[...document.querySelectorAll('.mxtop button,.mxtop input,.mxtop select')]
         .filter(e=>e.getClientRects().length).map(e=>e.id)""")
-    assert shown == ["mxlayersbtn", "mxplay", "mxbpm", "mxkey", "mxgroove", "mxall", "mxfavonly", "mxup", "mxdown", "mxfile", "mxexport"]
+    assert shown == ["mxlayersbtn", "mxplay", "mxbpm", "mxkey", "mxgroove", "mxall", "mxfavonly", "mxup", "mxdown", "mxundo", "mxredo", "mxfile", "mxexport"]
     rows = page.evaluate("""(()=>{const t=document.querySelector('.mxtop').getBoundingClientRect().top;
         return [...document.querySelectorAll('.mxtop>*')].filter(e=>e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().top-t))})()""")
     assert max(rows) - min(rows) <= 8, rows                                          # one row at 1440 px
@@ -5894,6 +5894,35 @@ def test_undo_and_redo_pressed_together_take_turns(site, page):
     page.wait_for_function("(p=>JSON.stringify(p.pr)==='[[0,8,3]]'&&p.buf&&!p._loading&&p._key.endsWith('|p0-8+3'))(CRATE.MX.slots.other)", timeout=60000)
     notes = page.evaluate("__notes")
     assert notes.index("redone") > notes.index("undone · ⌘⇧Z to redo") and notes[-1] == "redone"
+
+
+def test_the_top_bars_undo_and_redo_are_the_mixers(site, page):
+    """↶ and ↷ in the top bar, by the mix's name menu, take the same steps as ⌘Z and ⌘⇧Z (not a track's own ↶ ↷, which
+    walk its dealt parts); each is off while there is nothing to take, and its tooltip gives the shortcut."""
+    _mixer(site, page)
+    page.reload()
+    page.click("#tabM")
+    page.wait_for_selector("#mxundo")
+    page.wait_for_function("CRATE.TR.has('other')", timeout=20000)
+    off = lambda b: page.evaluate(f"document.getElementById('{b}').disabled")
+    assert off("mxundo") and off("mxredo")                                         # (a fresh page: no steps yet)
+    assert "⌘Z" in page.get_attribute("#mxundo", "title") and "⌘⇧Z" in page.get_attribute("#mxredo", "title")
+    assert page.evaluate("!!document.querySelector('.mxur+.mxfile')")               # (by the name menu)
+    db0 = page.evaluate("CRATE.MX.slots.other.db||0")
+    page.evaluate("(()=>{CRATE.MX.slots.other.db=-7;CRATE.mxSave()})()")
+    page.wait_for_function("!document.getElementById('mxundo').disabled")           # (on as the step is kept, no redraw needed)
+    assert off("mxredo")
+    page.wait_for_timeout(700)
+    page.click("#mxundo")
+    page.wait_for_function(f"(CRATE.MX.slots.other.db||0)==={db0}&&!document.getElementById('mxredo').disabled", timeout=30000)
+    assert off("mxundo")
+    page.click("#mxredo")
+    page.wait_for_function("CRATE.MX.slots.other.db===-7&&document.getElementById('mxredo').disabled", timeout=30000)
+    assert not off("mxundo")
+    page.keyboard.press("Meta+z")                                                    # (⌘Z: the same history)
+    page.wait_for_function(f"(CRATE.MX.slots.other.db||0)==={db0}&&!document.getElementById('mxredo').disabled", timeout=30000)
+    for b in ("mxundo", "mxredo", "mxfile"):                                         # (the bar stays one row)
+        assert abs(page.locator(f"#{b}").bounding_box()["y"] - page.locator("#mxplay").bounding_box()["y"]) < 8, b
 
 
 def test_a_pitch_area_on_a_quarter_step(site, page):

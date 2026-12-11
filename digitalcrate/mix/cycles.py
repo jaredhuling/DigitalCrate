@@ -156,9 +156,11 @@ def _cycle_lines(state, skip=None, lib=None, con=None):
     known = NT.song_tuning(con)
     lines = []   # (its period in quarter bars, the tones at each quarter of it)
     parts, tune = [], []
+    slots = state.get("slots") or {}
+    sung = {sid for sid, p in slots.items() if p and isinstance(p.get("notes"), list)}
     for sid, stem, p in _parts(state, lib):
-        if stem not in PITCHED or sid == skip or sid not in ear:
-            continue
+        if stem not in PITCHED or sid == skip or sid not in ear or p.get("by") in sung:
+            continue  # (by: a Vocal Chopper's loop, counted by the notes its chopper sends instead: _sung_tones)
         tq = known.get(int(p["track"]))
         parts.append((lib[int(p["track"])], p, _semis(state, stem, p, lib, target), tq, float(p.get("ct") or 0)))
         if tq is not None and tq[1] >= NT.STEADY:
@@ -214,6 +216,11 @@ def _cycle_lines(state, skip=None, lib=None, con=None):
                 if bar is not None and bar < len(M):
                     tones[(s * Q // 16 + d) % P] |= {(int(i) + sh(r)) % 12 for i in np.where(M[bar])[0]}
         lines.append((P, tones, _gain(p)))
+    for sid in sung:  # (a Vocal Chopper: the notes its hits sound, sent by the page)
+        if sid != skip and sid in ear:
+            T = _sung_tones(slots[sid])
+            if any(T):
+                lines.append((len(T), T, _gain(slots[sid])))
     got = NT.notes(con)
     for sid, p in _sample_slots(state, skip):
         if p["sample"] not in got or sid not in ear:
@@ -242,6 +249,27 @@ def _cycle_lines(state, skip=None, lib=None, con=None):
             T = [per.get(q // Q, set()) for q in range(Q * pn * ev)]
         lines.append((Q * pn * ev, T, _gain(p)))
     return lines, cents, target
+
+
+SUNG_MIN = 0.25  # of a beat: a Vocal Chopper's note counts in a beat it sounds this much of (a 16th at 16 steps a bar)
+
+
+def _sung_tones(p):
+    """The tones a Vocal Chopper sounds at each quarter bar of its line, from the notes the page sends (notes: [[step,
+    steps it sounds, MIDI note]], steps of res a bar, over bars bars: one pass, or several when its passes differ):
+    a note counts in a beat it sounds at least SUNG_MIN of (a blip doesn't make a chord tone); how often it comes
+    counts as a stem part's bars do, in the turns it sounds on (_fold)."""
+    res, bars = max(1, int(p.get("res") or 16)), max(1, int(p.get("bars") or 1))
+    P, per = Q * bars, res / Q
+    T = np.zeros((P, 12))
+    for x in p.get("notes") or []:
+        try:
+            s, ln, v = float(x[0]) / per, float(x[1]) / per, int(round(float(x[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+        for q in range(int(np.floor(s)), int(np.ceil(s + ln))):
+            T[q % P, v % 12] += max(0.0, min(q + 1, s + ln) - max(q, s))
+    return [{int(i) for i in np.where(r >= SUNG_MIN - 1e-9)[0]} for r in T]
 
 
 def _cycle_len(lines, n, every=1):

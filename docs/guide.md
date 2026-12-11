@@ -177,7 +177,9 @@ tempo and key. It's a prototype. See the [Mashup plan](plans/stems.md).
   row's versions, **Esc** closes. The open mix is marked with ●. Opening another drops unsaved changes (the list
   says so when there are any).
 - **Keys:** **Space** starts and stops the mashup or the play strip when it is open. **⌘Z** / **⌘⇧Z** undo and redo
-  a change. **⌘S** saves, **⌘O** opens a saved mix.
+  a change, as do **↶** and **↷** next to the mix's name (grayed out when there's nothing to undo or redo). They cover
+  every track, including the Vocal Chopper's chops, notes and settings. A track's own ↶ ↷ are different: they go back
+  and forth through the parts dealt to that track. **⌘S** saves, **⌘O** opens a saved mix.
 - **A mashup left playing** can be stopped from any tab: **■ stop mashup** appears beside the Mashup tab, and
   **■ stop all** stops it too.
 
@@ -373,7 +375,8 @@ dry and where you set them, never past them, a few tracks at a time:
   whatever their length (loops left out).
 - **How a one-shot or pad is chosen to fit.** The die and the best-fits list go by the sample's notes against each
   bar's chords: chord tones count for it, other notes of the key a little, notes outside the key against it. The
-  other one-shot and pad tracks count as harmony too.
+  other one-shot and pad tracks count as harmony too, and a Vocal Chopper counts by the notes it actually sings (see
+  below).
   - A sample that sits a little sharp or flat of the other tracks is dealt already tuned: its **ct** box shows the
     cents (set it to 0 to hear it as recorded).
   - The sample plays at the key's shift (from the key it is filed in) unless another shift up to 7 semitones away
@@ -382,6 +385,10 @@ dry and where you set them, never past them, a few tracks at a time:
 - **Stem parts** are chosen by their bars' chords and the notes those bars play, and come tuned to the other tracks
   too. The Taste page has a switch back to the earlier fit for each (**fit** for one-shots and pads, **stemfit** for
   stems, which can also go by the chords alone).
+- **A Vocal Chopper** counts as harmony by the notes its hits sing: each chop's note as you hear it (its pitch line,
+  Transpose, the melody, the wheel, tuned to the key when Tune is on), for as long as it sounds. A note that comes
+  in only some passes counts that much less; a blip under a 16th doesn't count. Until its chops have notes, its loops'
+  bars count instead. Muted or soloed away, it counts for nothing, like any track.
 - **Harmony fit** compares the pitched parts' notes bar by bar after shifting (100% = the same notes).
 - How the dice weighs its choices and learns is under [how Mashup works](#how-mashup-works).
 

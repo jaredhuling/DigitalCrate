@@ -742,6 +742,50 @@ def test_parts_take_fractions_of_a_semitone_and_drums_take_your_offset(tmp_path,
     assert np.allclose(W0, W4) and np.allclose(W1, W6) and not np.allclose(W0, W1)
 
 
+def test_a_vocal_chopper_counts_by_the_notes_it_sings(tmp_path, stems_scratch):
+    """A Vocal Chopper's harmony is the notes its hits sound (the page sends them: notes), not its loops' bars; a mix
+    without one scores as before; muted it counts nothing; with no notes sent its loops count, as before."""
+    stems = stems_scratch
+    from digitalcrate.mix import cycles
+    _fake_stem_song(tmp_path, 1, 100, 0, "major", 0)    # plays C E G
+    _fake_stem_song(tmp_path, 3, 100, 0, "major", 6)    # plays F# A# C#
+    other = dict(stem="other", track=1, bar0=0, n=2, off=0)
+    loop = dict(stem="vocals", track=3, bar0=0, n=2, k=1, off=0)
+    base = dict(bpm=100, key="C", slots=dict(o=other))
+    W0, _ = stems._cycle_long(base, 2)
+    C, S, A, O = stems.CHORD, stems.SCALE, stems.AVOID, stems.OUT   # (pinned: a mix without a chopper, as before)
+    assert np.allclose(W0, np.tile([C, O, S, O, C, A, O, C, O, S, O, S], (2, 1)))
+    # no notes sent (no chops yet): its loops count, as they did
+    old = dict(base, slots=dict(o=other, **{"v~0": loop}))
+    W1, _ = stems._cycle_long(old, 2)
+    on = lambda W, b, i: W[b, i] in (C, stems.CLASH)   # (a tone that sounds there: a chord tone, or one that rubs)
+    assert on(W1, 0, 6) and not np.allclose(W1, W0)
+    # its notes: D held over the first bar, a blip of B, A over half the second bar; the loop's F# no longer counts
+    vc = dict(res=16, bars=2, notes=[[0, 16, 62], [16, 0.5, 71], [24, 8, 69]])
+    sung = dict(base, slots=dict(o=other, v=vc, **{"v~0": dict(loop, by="v")}))
+    W2, _ = stems._cycle_long(sung, 2)
+    assert on(W2, 0, 2) and not on(W2, 1, 2) and on(W2, 1, 9) and not on(W2, 0, 9)
+    assert not on(W2, 1, 11) and not on(W2, 0, 6) and not on(W2, 0, 1)  # (a blip under a 16th doesn't make a chord tone; the loop's bars sit out)
+    # the harmony score of a part moves with what it sings: a D chord sits on the chopper's D, not on its loop's F#
+    T1, _ = stems.cycle_target(old, 2, skip="x")
+    T2, _ = stems.cycle_target(sung, 2, skip="x")
+    d = np.zeros(12); d[[2, 6, 9]] = 1 / 3
+    assert float((T2 @ d).mean()) != float((T1 @ d).mean())
+    # transposed: other notes, another harmony
+    up = dict(vc, notes=[[a, b, v + 2] for a, b, v in vc["notes"]])
+    W3, _ = stems._cycle_long(dict(sung, slots=dict(sung["slots"], v=up)), 2)
+    assert on(W3, 1, 11) and not on(W3, 0, 2) and not np.allclose(W3, W2)
+    # muted (or soloed away): nothing of it counts, as for any track
+    for p in (dict(vc, mute=True), dict(vc)):
+        st = dict(base, slots=dict(o=dict(other, solo=p.get("mute") is None or None), v=p, **{"v~0": dict(loop, by="v", mute=p.get("mute"))}))
+        assert np.allclose(stems._cycle_long(st, 2)[0], W0)
+    # passes that differ: a note sung in one pass of two counts half once folded onto the bars
+    two = dict(res=16, bars=4, notes=[[0, 32, 62], [32, 32, 64]])
+    T4, _ = stems.cycle_target(dict(base, slots=dict(v=two)), 2, skip="x")
+    assert 0 < T4[0, 2] < C and T4[0, 4] < C
+    assert cycles._sung_tones(dict(res=16, bars=1, notes=[[3, 2, 60]])) == [{0}, {0}, set(), set()]
+
+
 def test_a_cached_legacy_loop_survives_a_missing_stem(tmp_path, monkeypatch, stems_scratch):
     import hashlib
 

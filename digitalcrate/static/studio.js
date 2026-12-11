@@ -5739,7 +5739,10 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
  const UN={u:[],r:[],cur:null,t:0,busy:false};
  function undoNote(J){if(UN.busy)return;const o=JSON.parse(J);delete o.savedSig;delete o.snapsOf;delete o.name;const k=JSON.stringify(o),bare=x=>x.replace(/,"imp":\d+/g,'').replace(/,"align":\{[^}]*\}/g,'').replace(/,"ck":1/g,'');
   if(UN.cur===null){UN.cur=k;return}if(k===UN.cur)return;if(bare(k)===bare(UN.cur)){UN.cur=k;return}const now=performance.now();  // (a deal's record id arriving is not a step)
-  if(now-UN.t>600||!UN.u.length){UN.u.push(UN.cur);if(UN.u.length>100)UN.u.shift()}UN.t=now;UN.cur=k;UN.r=[]}
+  if(now-UN.t>600||!UN.u.length){UN.u.push(UN.cur);if(UN.u.length>100)UN.u.shift()}UN.t=now;UN.cur=k;UN.r=[];undoBtns()}
+ // the top bar's ↶ ↷: the same steps as ⌘Z / ⌘⇧Z (not a track's own ↶ ↷, which walk its dealt parts), off with none to take
+ const undoHTML=()=>`<span class="mxur"><button id="mxundo" aria-label="Undo" title="undo (⌘Z)" ${UN.u.length?'':'disabled'}>↶</button><button id="mxredo" aria-label="Redo" title="redo (⌘⇧Z)" ${UN.r.length?'':'disabled'}>↷</button></span>`;
+ function undoBtns(){const u=$('mxundo'),r=$('mxredo');if(u)u.disabled=!UN.u.length;if(r)r.disabled=!UN.r.length}
  // track numbers: each track (an id in the mixer or any snapshot) gets the next one when it first appears and keeps it
  // for the life of the mix (MX.num {id: n}, MX.numNext); a removed track's stays its own, never given again. Not in
  // sig(): an older mix numbered as it opens isn't a change
@@ -5887,7 +5890,8 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
   BLEND.markSnap();
  }
  const state0=()=>({bpm:MX.bpm,key:MX.key||null,groove:MX.groove||'',slots:Object.fromEntries(MX.order.filter(s=>MX.slots[s]&&!MX.slots[s].pads&&!MX.slots[s].loops).map(s=>[s,{stem:role(s),track:MX.slots[s].track,bar0:MX.slots[s].bar0,n:MX.slots[s].n,k:MX.slots[s].k||1,off:MX.slots[s].off||0,ct:MX.slots[s].ct||undefined,sample:MX.slots[s].sample||undefined,semis:MX.slots[s].sample?MX.slots[s].semis||0:undefined,steps:MX.slots[s].sample?MX.slots[s].steps:undefined,every:MX.slots[s].sample?MX.slots[s].every||1:undefined,hold:MX.slots[s].sample&&MX.slots[s].hold||undefined,trim:MX.slots[s].sample&&MX.slots[s].trim||undefined,pr:MX.slots[s].pr&&MX.slots[s].pr.length?MX.slots[s].pr:undefined,cut:MX.slots[s].cut&&MX.slots[s].cut.length?MX.slots[s].cut:undefined,xf:MX.slots[s].cut&&MX.slots[s].cut.length&&MX.slots[s].xf||undefined,back:TR.back(MX.slots[s])||undefined,mute:MX.slots[s].mute||undefined,solo:MX.slots[s].solo||undefined}]))});  // (a one-shot or pad track's sample and hits: its notes count as harmony for the others; only what you hear counts: mute, solo; a splice is scored on its pieces)
- const state=()=>{const o=state0();MX.order.forEach(id=>{const p=MX.slots[id];if(p&&p.loops)p.loops.forEach((l,i)=>{o.slots[id+'~'+i]={stem:skStem(skFrom(p.from)),track:l.track,bar0:l.bar0,n:p.n||1,k:l.k||1,off:0,mute:p.mute||undefined,solo:p.solo||undefined}})});return o};  // (a Step Slicer's layers: parts of their own, as the server counts what plays)
+ const state=()=>{const o=state0();MX.order.forEach(id=>{const p=MX.slots[id];if(!p||!p.loops)return;const h=skIsVC(p)?vcHarm(p):null;if(h)o.slots[id]={...h,mute:p.mute||undefined,solo:p.solo||undefined};
+  p.loops.forEach((l,i)=>{o.slots[id+'~'+i]={stem:skStem(skFrom(p.from)),track:l.track,bar0:l.bar0,n:p.n||1,k:l.k||1,off:0,mute:p.mute||undefined,solo:p.solo||undefined,by:h?id:undefined}})});return o};  // (a Step Slicer's layers: parts of their own, as the server counts what plays; a Vocal Chopper's harmony is the notes it sings (vcHarm), its loops (by) still its songs and key)
  const barLenM=()=>240/MX.bpm,DT={'1/4':1/4,'1/8':1/8,'3/16':3/16,'1/16':1/16};
  // audio: source -> low shelf -> mid -> high shelf (and its low-pass past -6 dB) -> harmonics -> volume -> out, and volume -> send -> delay (with feedback) -> out
  function chain(stem){const p=MX.slots[stem];if(p._c)return p._c;BLEND.out(MX,AC);p._c=BLEND.mkChain(AC,MX.master,MX.bus);if(window.BREATH)queueMicrotask(BREATH.kick);return p._c}  // (breath: its stage in before the part starts)
@@ -6781,7 +6785,7 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
     <span class="mxgrp"><button id="mxall" title="a new part in every unlocked slot, chosen to fit together">${TR.DIE} all</button><button id="mxfavonly" class="${MX.favOnly?'on':''}" aria-pressed="${!!MX.favOnly}" title="${MX.favOnly?'favorites only is on: every die deals from your favorites alone (click to deal from the whole library again)':'favorites only: every die deals from your favorites alone: samples you hearted in the library, track parts you kept in Layers, and their songs'}">♥ favorites</button>
     <span class="mxrate"><button id="mxup" title="this combination works: teaches the recommendations">👍</button><button id="mxdown" title="this doesn't work: teaches the recommendations, and deals a new one">👎</button></span>
     <span class="mxfit" title="harmony fit: how well the pitched parts' notes agree, bar by bar, after shifting to the key (100% = the same notes)">${fit==null?'':`fits <b style="color:${fit>=0.8?'var(--ok,#8fc98f)':fit>=0.65?'var(--acc)':'#d96c6c'}">${Math.round(fit*100)}%</b>`}</span></span>
-    ${mxFileHTML()}
+    ${undoHTML()}${mxFileHTML()}
     <button id="mxexport" title="a Live set of this mashup: its layout and effects, then where to save it">⇩ Ableton…</button></div>
    ${MX.ask?`<div class="mxask">The ${MX.snaps.length===1?'snapshot':MX.snaps.length+' snapshots'} above came with “${esc(MX.snapsOf)}”. Save “${esc(MX.ask)}” <button id="mxdropsn">without them</button> <button id="mxkeepsn">with them</button> <button id="mxaskno">cancel</button></div>`:''}
    ${BLEND.stripHTML()}
@@ -7087,6 +7091,7 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
    return}
   if(t.id==='mxaskno'){MX.ask=null;draw();return}
   if(t.id==='mxexport'){mxExportOpen();return}
+  if(t.id==='mxundo'||t.id==='mxredo'){undoGo(t.id==='mxundo'?-1:1);return}
   if(t.id==='mxload'){MX.fileMenu=false;draw();if($('mxopen'))mxoClose();else mxoOpen();return}
   if(t.id==='mxrevert'){MX.fileMenu=false;draw();await refreshSaved();const m=(MX.saved||[]).find(x=>x.name===MX.opened);if(!m){toast('no saved copy of this one');return}await openSaved(m);toast(`back to “${m.name}” as saved`);return}
   if(t.id==='mxdelsaved'){const nm=MX.opened;if(!nm)return;
@@ -7701,7 +7706,7 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
  if(typeof scheduleRefit==='function'){const _sr=scheduleRefit;scheduleRefit=function(){if(st.tab==='M'){MX._refit=true;return}_sr()}}
  const partId=p=>p?[cutKey(p),p.stem,p.track,p.sample,p.bar0,p.n,p.k||1,p.off||0,p.ct||0,!!p.legacyLoop,!!p.kit,Array.isArray(p.cond)?0:p.cond||0,TR.tuneSig(p),p.hk||'',p.hup||''].join('|'):'';  // (a slicer's conditions are settings: it keeps playing)
  // the fields save() leaves out when unset: a kept slot loses any the older state didn't have (Object.assign can't)
- const UNDO_OPT=['rvb','fadein','fadeout','back','half','gate','hold','swing','human','seed','tall','wide','cut','xf','hup','kit','hk','cond','tune','legacyLoop','alignOff','align','tenv','wob','pitch','pseed','formant','rseed','plen','fill','vary','drift','chops','coff','ccond','acond','handChops','vnew','nst','clean','wauto','trans','cmode','acc','accAmt'];  // (not imp: a deal's record id that arrived later still belongs to the part)
+ const UNDO_OPT=['rvb','fadein','fadeout','back','half','gate','hold','swing','human','seed','tall','wide','cut','xf','hup','kit','hk','cond','tune','legacyLoop','alignOff','align','tenv','wob','pitch','pseed','formant','rseed','plen','fill','vary','drift','chops','coff','ccond','acond','handChops','vnew','nst','clean','wauto','trans','cmode','acc','accAmt','vsig','vbars','ctgt'];  // (not imp: a deal's record id that arrived later still belongs to the part)
  // one step at a time: a ⌘Z or ⌘⇧Z while the one before is still rendering waits for it (run together, the first
  // one's end landed after the second's, its note said undone over a redo, and its sync could be cut short)
  let UNQ=Promise.resolve();
@@ -7714,7 +7719,8 @@ midiBtn();if(navigator.requestMIDIAccess&&navigator.permissions)navigator.permis
    MX.order.forEach(id=>{const o=old[id],n=(sv.slots||{})[id];if(o&&n&&partId(o)===partId(n)&&(sv.roles||{})[id]===MX.roles[id])keep[id]=o;else{out('undone',id,{by},o);retire(id)}});
    MX.bpm=sv.bpm||MX.bpm;MX.key=sv.key||'';MX.groove=sv.groove||'';MX.fx=sv.fx!==false;if(sv.reverb)BLEND.setReverb(MX,sv.reverb.type,sv.reverb.decay);
    const refade=new Set();  // (a part kept playing whose fades or direction changed: its loop again, as it was then)
-   restore(sv);Object.entries(keep).forEach(([id,o])=>{const q=MX.slots[id];if(q){const shape=x=>TR.fades(x).join()+TR.back(x)+BLEND.tenvOf(x),f=shape(o);MX.slots[id]=Object.assign(o,q);if(!q.pr)delete o.pr;UNDO_OPT.forEach(k=>{if(q[k]==null)delete o[k]});if(shape(o)!==f)refade.add(id)}});MX.order.forEach(id=>{if(!keep[id])out('restored',id,{by})});
+   // (and a chopper's asks of a deal still loading, _gen _find _roll1, are dropped: the chops it had are back, not found again)
+   restore(sv);Object.entries(keep).forEach(([id,o])=>{const q=MX.slots[id];if(q){const shape=x=>TR.fades(x).join()+TR.back(x)+BLEND.tenvOf(x),f=shape(o);MX.slots[id]=Object.assign(o,q);if(!q.pr)delete o.pr;delete o._gen;delete o._find;delete o._roll1;UNDO_OPT.forEach(k=>{if(q[k]==null)delete o[k]});if(shape(o)!==f)refade.add(id)}});MX.order.forEach(id=>{if(!keep[id])out('restored',id,{by})});
    // stored at once (not after the renders below, which can take a while: a reload meanwhile keeps the step)
    save();MX.info=null;await sync();MX.order.forEach(apply);refade.forEach(id=>{if(MX.on&&MX.slots[id]?._s)startSrc(id)});resolveSel()}catch(e){toast('undo: '+e.message)}finally{UN.busy=false}
   save();markSave();draw();toast(d<0?'undone · ⌘⇧Z to redo':'redone')}
@@ -8290,13 +8296,28 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
    vbars:vcBars(p)!==4?vcBars(p):undefined,trans:vcTrans(p)||undefined,tune:p.tune?{amt:vcTuneAmt(p),spd:vcGlide(p),...(p.tune.off?{off:true}:{})}:p.autotune===false?{amt:1,spd:0,off:true}:undefined,formant:p.formant==='keep'?'keep':undefined,cmode:p.cmode==='sung'?'sung':undefined,
    coff:vcChops(p).some((c,j)=>vcCoff(p,j))?vcChops(p).map((c,j)=>vcCoff(p,j)):undefined,ctgt:vcChops(p).some((c,j)=>vcTargetOf(p,j)!=null)?vcChops(p).map((c,j)=>vcTargetOf(p,j)):undefined,acc:arr(p.acc,x=>x===0||x===1),
    accAmt:vcAccAmt(p)!==50?vcAccAmt(p):undefined,nst:Array.isArray(p.nst)&&p.nst.length===cyc?p.nst.slice():undefined,clean:p.clean===false?false:undefined,ccond:Array.isArray(p.ccond)&&p.ccond.some(Boolean)?p.ccond.map(c=>c||null):undefined,handChops:p.handChops?true:undefined,vnew:vcNewOf(p)!=='1/8'?vcNewOf(p):undefined}}
+ // what a chopper sings, for the harmony the other tracks are fitted to (state(): mix/cycles.py _sung_tones): each hit's note
+ // as it sounds (vcNote: its chop's note, offset, Transpose, the melody, in the key; a step's pitch effect and the wheel's
+ // bend on it), for as long as it sounds (its run, at most its chop), over VC_HP passes (one when they all play alike).
+ // -> {res, bars, notes: [[step, steps, MIDI]]}, or null while no chop has a note (its loops are counted instead)
+ var VC_HP=4;
+ function vcHarm(p){const T=window.SLICETUNE,m=p&&p._vm,C=vcChops(p);if(!T||!m||!(m.dur>0)||!C.length||!C.some((c,j)=>vcSung(p,j)!=null))return null;
+  const res=p.res||16,cyc=(p.n||1)*res,sl=barLenM()/res,A=vcTuneAmt(p),all=[];
+  for(let P=0;P<VC_HP;P++){const out=[];
+   for(const [s0,L,j,f] of vcPassOf(p,P).runs){const c=C[j],s=vcSung(p,j);if(!c||s==null)continue;
+    const pf=T.fxOf?T.fxOf(f,'pitch'):null,nt=vcNote(p,j,vcMel(p,P,s0),pf?pf.d:0),base=s+(nt.tgt!=null&&A<1?nt.shift*A:nt.shift),len=Math.min(L,(c[1]-c[0])*m.dur/sl);
+    for(let i=0;i<len;i++){const v=Math.round(base+vcBendOff(p,nt.tgt,vcWheelAt(p,P*cyc+s0+i))),d=Math.round(Math.min(1,len-i)*100)/100,l=out[out.length-1];
+     if(i&&l[2]===v)l[1]=Math.round((l[1]+d)*100)/100;else out.push([s0+i,d,v])}}   // (a hit a note, or one a step where a recorded wheel moves it)
+   all.push(out)}
+  const one=all.every(x=>JSON.stringify(x)===JSON.stringify(all[0]));
+  return {res,bars:(p.n||1)*(one?1:VC_HP),notes:one?all[0]:all.flatMap((x,P)=>x.map(([a,b,v])=>[a+P*cyc,b,v]))}}
  // the material's request (api/stems/vchop): the loops as the slicer renders them, the mixer's tempo, key and groove
  function vcReq(p,info){const n=vcBars(p),tv=100;   // (a chopper has no Transients: one saved before is not read)
  return {loops:(p.loops||[]).map(l=>({track:l.track??null,bar0:l.bar0||0,n:l.n||n,...(l.bounce?{bounce:l.bounce,k:l.k||1}:{})})),...(p.clean===false?{clean:false}:{}),n,res:p.res||16,bpm:MX.bpm,key:skKey()||(info&&info.key)||null,groove:gProf(null,info)||null,...(tv<100?{tenv:tv}:{})}}
  // the material made (or found again) and decoded: p._vm {key, buf, dur, bits, hop, f0, chops (proposed), id}; then the
  // proposed chops taken when the loops are new to them (vcAdopt)
  async function vcSync(id,p,current,info){const owns=()=>current()&&MX.slots[id]===p;p.err=null;if(!p.loops.length){p._vm=null;return}
-  const rq=vcReq(p,info),key=JSON.stringify(rq);if(p._vm&&p._vm.key===key){vcAdopt(id,p);return}
+  const rq=vcReq(p,info),key=JSON.stringify(rq);if(p._vm&&p._vm.key===key){if(p._vload){clearTimeout(p._vslowT);delete p._vslow;p._vload=false;p._loading=false;draw()}vcAdopt(id,p);return}   // (back to the material it has, as an undo during a load does: the load it was waiting for is not its own now)
   p._vload=true;p._loading=true;hint(id);const w=document.querySelector(`[data-vcwave="${CSS.escape(id)}"]`);if(w)w.classList.add('loading');
   clearTimeout(p._vslowT);delete p._vslow;p._vslowT=setTimeout(()=>{if(!owns()||!p._vload)return;p._vslow=true;const el=document.querySelector(`[data-mxrow="${CSS.escape(id)}"] .mxsrc .sub`);if(el)el.textContent=VC_SLOW},VC_SLOW_MS);   // (a song new to the chopper: its vocals' pitch tracked first, about a minute)
   let r,b;try{r=await api('api/stems/vchop',rq);b=await decode(url(r.url))}catch(e){clearTimeout(p._vslowT);delete p._vslow;if(owns()){p._vload=false;p._loading=false;p.err=e.message;p._verr=e.message;draw()}return}
@@ -8307,7 +8328,7 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
  // the same loops on a waveform made again (cut otherwise: its clean vocal ready, a new rule): every chop moved to where its
  // sound is now, by its time in its song (one cut away: to the nearest of its song that stays), so chops set by hand stay on
  // their syllables
- function vcRemap(id,p){const pv=p._vmPrev,m=p._vm,C=vcChops(p);if(!pv||!m||pv===m||!C.length||p.vsig!==vcSrcSig(p)||JSON.stringify(pv.bits)===JSON.stringify(m.bits))return;
+ function vcRemap(id,p){const pv=p._vmPrev,m=p._vm,C=vcChops(p),lp=vm=>JSON.stringify(JSON.parse(vm.key).loops);if(!pv||!m||pv===m||!C.length||p.vsig!==vcSrcSig(p)||lp(pv)!==lp(m)||JSON.stringify(pv.bits)===JSON.stringify(m.bits))return;   // (other loops before, as after an undo: its chops are already this material's)
   const at=(vm,t)=>(vm.bits||[]).find(b=>t>=b[5]-1e-6&&t<=b[6]+1e-6),mv=f=>{const t=f*pv.dur,b=at(pv,t);if(!b)return null;const src=b[3]+(t-b[5]),nb=(m.bits||[]).filter(x=>x[0]===b[0]);if(!nb.length)return null;
    let best=null,d=Infinity;for(const x of nb){const q=Math.max(x[3],Math.min(x[4],src)),dd=Math.abs(q-src);if(dd<d){d=dd;best=[x,q]}}return (best[0][5]+(best[1]-best[0][3]))/m.dur};
   p.chops=C.map(c=>{const a=mv(c[0]),b=mv(c[1]);if(a==null||b==null)return c;return [+a.toFixed(5),+Math.min(1,Math.max(b,a+0.05/m.dur)).toFixed(5)]});p._vcb=new Map();p._vsn=new Map()}
@@ -9173,7 +9194,7 @@ function skNum(kind,id,label,vals,cur,tip,def,show){vals=vals.map(x=>[String(x[0
   else{const k=(p.k||1)*f,song=TR.song(p.track,R),nb=song?song.bars.length-1:p.bars;let bar0=p.bar0,n=p.n;
    if(nb){const next=TR.moveTo({...p,k},p.bar0,nb);bar0=next.bar0;n=next.n}
    delete p._repeatPiece;Object.assign(p,{bar0,n,k,_loading:true});prFit(id)}
-  hpush(id);save();markSave();draw();await sync()}
+  hpush(id);UN.t=0;save();markSave();draw();await sync()}   // (each change of speed its own undo step, however quickly the next comes)
  {const spStep=(id,d)=>{const p=MX.slots[id];if(!has(p)||role(id)==='rack')return;const at=TR.SPEEDS.indexOf(TR.speedOf(p))+d;if(at<0||at>=TR.SPEEDS.length)return;spSet(id,TR.SPEEDS[at])};
   const nameRow=e=>{const b=e.target.closest&&e.target.closest('.trname[role="button"]');return b&&b.closest('[data-mxrow]')};
   L.addEventListener('dblclick',e=>{if(st.tab!=='M')return;const row=nameRow(e);if(!row)return;e.preventDefault();startRename(row.dataset.mxrow)});

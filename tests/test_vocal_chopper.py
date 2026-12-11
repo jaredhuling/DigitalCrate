@@ -1801,3 +1801,99 @@ def test_a_drum_loops_transients_are_a_header_chip_heard_as_dragged(vpage):
         page.evaluate("CRATE.MX.on&&CRATE.mxPlay(false)")
         r = page.evaluate(f"document.querySelector('[data-mxrow=\"{did}\"] .trh').getBoundingClientRect().toJSON()")
         page.screenshot(path=os.path.join(os.environ["PR_SHOTS"], "11-drums-header.png"), clip={"x": r["x"] - 6, "y": r["y"] - 6, "width": r["width"] + 12, "height": r["height"] + 12})
+
+
+def test_the_mixers_state_sends_the_notes_it_sings_and_transpose_moves_them(vpage):
+    """The harmony the other tracks are fitted to counts a chopper by the notes its hits sound (state(): its slot's
+    notes, [[step, steps, MIDI]]), each tuned to the key; its loops ride along only for their songs (by). Transpose
+    moves its notes; muted, it is sent muted."""
+    page = vpage
+    sid = _chopper(page)
+    st = page.evaluate("CRATE.mxState()")
+    me, loops = st["slots"][sid], [v for k, v in st["slots"].items() if k.startswith(sid + "~")]
+    assert me["res"] == 16 and me["bars"] >= 1 and me["notes"] and loops and all(l["by"] == sid for l in loops)
+    cyc = page.evaluate(f"({P}.n||1)*({P}.res||16)")
+    hits = page.evaluate(f"CRATE.vcPassOf({P},0).runs.filter(r=>CRATE.vcSung({P},r[2])!=null).map(r=>r[0])")
+    assert {s for s, _, _ in me["notes"] if s < cyc} == set(hits)                    # (each hit of the pass, where it starts)
+    assert all(round(v) % 12 in (0, 2, 4, 5, 7, 9, 11) for _, _, v in me["notes"])   # (Tune on: in C major)
+    want = page.evaluate(f"CRATE.vcPassOf({P},0).runs.filter(r=>CRATE.vcSung({P},r[2])!=null).map(r=>Math.round(CRATE.vcNote({P},r[2],null,0).tgt))")
+    assert [v for s, _, v in me["notes"] if s < cyc and s in hits][:1] == want[:1]
+    page.evaluate(f"{P}.trans=5")
+    up = page.evaluate("CRATE.mxState()")["slots"][sid]
+    assert up["notes"] != me["notes"] and [v for _, _, v in up["notes"]] != [v for _, _, v in me["notes"]]
+    page.evaluate(f"{P}.trans=0;{P}.mute=true")
+    mu = page.evaluate("CRATE.mxState()")["slots"]
+    assert mu[sid]["mute"] and mu[sid]["notes"] == me["notes"] and all(v["mute"] for k, v in mu.items() if k.startswith(sid + "~"))
+    page.evaluate(f"{P}.mute=false")
+
+
+SAVED = f"JSON.stringify(JSON.parse(CRATE.mxSave()).slots[{SID}])"
+SHOWN = f"""(()=>{{const id={SID},p={P},q=s=>[...document.querySelectorAll(s)];return JSON.stringify({{
+  secs:q('[data-vcwave="'+id+'"] [data-vcsec]').map(e=>e.style.left+' '+e.style.width),
+  hits:q('[data-sklane="'+id+'"] .mxskc.on').map(e=>e.dataset.skcell).sort(),
+  offs:q('[data-vcoff^="'+id+':"]').map(e=>e.textContent),
+  heard:p._vm&&JSON.parse(p._vm.key).loops.map(l=>[l.track,l.bar0,l.n])}})}})()"""
+
+
+def _still(page, secs=3):
+    """The chopper settled: its material in (no load under way) and what it saves the same for secs."""
+    last, since, t0 = None, time.time(), time.time()
+    while time.time() - t0 < 90:
+        ok = page.evaluate(f"(p=>!!p&&!!p._vm&&!p._vload&&!p._loading)({P})")
+        now = page.evaluate(SAVED) if ok else None
+        if now != last:
+            last, since = now, time.time()
+        elif ok and time.time() - since > secs:
+            return now
+        page.wait_for_timeout(250)
+    pytest.fail("the chopper never settled: " + page.evaluate(f"JSON.stringify({{vload:!!{P}._vload,loading:!!{P}._loading}})"))
+
+
+def test_undo_and_redo_take_a_choppers_edits_back_in_what_it_saves_shows_and_plays(vpage):
+    """The chopper is in the mixer's one undo history: a chop's edge, a note, a chop's pitch, Transpose, Bars and its 🎲,
+    each undone by ⌘Z (or the top bar's ↶) and redone by ⌘⇧Z (↷), in what it saves, what it draws (sections, the roll,
+    the pitch chips) and the material it plays. Bars and the die bring other loops: undone, the old loops' material comes
+    back with their chops as they were (not found again). A ⌘Z while the die's loops still load puts the chopper back
+    as it was, and it doesn't stay loading."""
+    page = vpage
+    sid = _chopper(page, bars=4)
+    from conftest import set_sknum
+
+    def check(edit, name, button=False):
+        before, shown0 = _still(page), page.evaluate(SHOWN)
+        edit()
+        after, shown1 = _still(page), page.evaluate(SHOWN)
+        assert after != before, name
+        page.wait_for_timeout(700)                                                   # (its own undo step)
+        page.click("#mxundo") if button else page.keyboard.press("Meta+z")
+        assert _still(page) == before and page.evaluate(SHOWN) == shown0, name + ": undone"
+        page.click("#mxredo") if button else page.keyboard.press("Meta+Shift+z")
+        assert _still(page) == after and page.evaluate(SHOWN) == shown1, name + ": redone"
+        page.wait_for_timeout(700)
+
+    def edge():
+        box = page.locator(f'[data-vcsec="{sid}:1"] .vced.r').bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(box["x"] - 40, box["y"] + box["height"] / 2, steps=5)
+        page.mouse.up()
+
+    def pitch():
+        b = page.locator(f'[data-vcoff="{sid}:0"]').first.bounding_box()
+        page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(b["x"] + b["width"] / 2, b["y"] - 30, steps=6)
+        page.mouse.up()
+
+    check(edge, "a chop's edge")
+    check(lambda: page.locator(f'[data-skcell="{sid}:3:15"]').click(), "a note", button=True)
+    check(pitch, "a chop's pitch")
+    check(lambda: page.evaluate(f"CRATE.TR.set({SID},'vctrans',3)"), "Transpose", button=True)
+    check(lambda: set_sknum(page, "vcbars", sid, 2), "Bars")
+    check(lambda: page.click(f'[data-mxroll="{sid}"]'), "its die")
+    # ⌘Z while the die's new loops still load: as it was, its material in, not loading
+    before, shown0 = _still(page), page.evaluate(SHOWN)
+    page.click(f'[data-mxroll="{sid}"]')
+    page.wait_for_function(f"{P}._vload", timeout=20000)
+    page.keyboard.press("Meta+z")
+    assert _still(page) == before and page.evaluate(SHOWN) == shown0
