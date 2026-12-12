@@ -528,12 +528,13 @@ class Handler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass  # the page stopped waiting (reloaded, or asked again): nothing to tell it
 
-    def _file(self, f, ctype, headers=None, revalidate=False):
-        """A file in one response. revalidate: the browser keeps it and asks each time (ETag), a 304 if unchanged."""
+    def _file(self, f, ctype, headers=None, revalidate=False, data=None, salt=""):
+        """A file in one response. revalidate: the browser keeps it and asks each time (ETag), a 304 if unchanged.
+        data: what to send in place of the file's bytes (its ETag still from the file, and salt)."""
         headers = dict(headers or {})
         if revalidate:
             st = Path(f).stat()
-            tag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            tag = f'"{st.st_mtime_ns:x}-{st.st_size:x}{salt}"'
             headers.update({"ETag": tag, "Cache-Control": "no-cache"})
             if self.headers.get("If-None-Match") == tag:
                 self.send_response(304)
@@ -541,7 +542,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header(k, v)
                 self.end_headers()
                 return
-        data = Path(f).read_bytes()
+        data = Path(f).read_bytes() if data is None else data
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -619,6 +620,15 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.split("?")[0] == "/Browser.html":  # a page built before the Mashup's parts: they go in as it is served
+            from .browser import STUDIO_PARTS, STUDIO_TAG, studio_scripts
+            f = C.LIB_ROOT / "Browser.html"
+            with open(f, "rb") as fh:  # (the tag is at the page's end: no need to read all of it to know)
+                fh.seek(max(0, f.stat().st_size - 4096))
+                end = fh.read().decode("utf-8", "ignore")
+            if STUDIO_TAG in end and 'src="studio/mx-' not in end:
+                return self._file(f, "text/html", revalidate=True, salt="-" + "-".join(STUDIO_PARTS),
+                                  data=studio_scripts(f.read_text(encoding="utf-8")).encode("utf-8"))
         if self.path.split("?")[0] in ("/pairtest", "/drumlabel"):
             return self._file(Path(__file__).resolve().parent / "static" / (self.path.split("?")[0][1:] + ".html"),
                               "text/html", {"Cache-Control": "no-store"})

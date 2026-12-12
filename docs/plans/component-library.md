@@ -1,6 +1,6 @@
 # Plan: one component library for the Mashup
 
-Status: phase 0 is done (see "What phase 0 found"); on the page, phase 1 and phase 2 are done (see "Phase 1 (page)" and "Phase 2 (page)"). Each phase below ships on its own and leaves the app working.
+Status: phase 0 is done (see "What phase 0 found"); on the page, phase 1 and phase 2 are done (see "Phase 1 (page)" and "Phase 2 (page)"), and phase 3 for five parts (see "Phase 3 (page)"). Each phase below ships on its own and leaves the app working.
 
 ## The problem
 
@@ -266,6 +266,82 @@ Notes for phase 3 (splitting `studio.js`):
   `kindOf` that shadow the kind function (a parameter of `acceptAudio`, and the list number's own helper); the
   test hooks on `window.CRATE` (tests reach many internals by name).
 
+## Phase 3 (page)
+
+Five parts of the Mashup are files of their own. No change to what the page does or shows.
+
+| File | What it holds | Lines |
+|---|---|---|
+| `static/mx-open.js` | the Open dialog (`mxo*`) | 71 |
+| `static/mx-layers.js` | Layers (`ly*`, `rateHTML`) | 127 |
+| `static/mx-rack.js` | the drum rack: `rkSet` to `rkSetLen`, the row, saved beats, the kit finder, its listeners | 436 |
+| `static/mx-melody.js` | a vocals slicer's melody and Pitch editor (`md*`, its numbers and edits) | 127 |
+| `static/mx-variations.js` | the Variations editor: `skScope`, `skCondAt`, `skVaryHTML`, its numbers, `skSetCond`, `rkSetCond`, `skSetTrackVar` | 125 |
+
+`studio.js` is down from 9,587 lines to about 8,770.
+
+**How the page loads them.** Browser.html is written into the library by `digitalcrate build` and served from there.
+It lists the parts before studio.js (`browser.STUDIO_PARTS`, `studio_scripts`), as plain script tags, in order. A page
+built before them has studio.js alone; the server adds the tags as it serves such a page (`serve.py`, the page's end is
+read to tell), so it needs no rebuild. The parts only define functions, so studio.js then runs exactly as before. From
+the Mashup block to the end of studio.js is `MASHUP.main`, run at the end of the file. Should the parts be missing (an
+older page from a server that was not restarted), studio.js asks for them itself (in order, while the page is still
+parsing) and runs `MASHUP.main` once they are in; that is a few milliseconds later than usual, so it puts back the tab
+the page was on, which a redraw meanwhile would have stored as the list's. Every file under `static/` is served at `studio/` with an ETag and
+asked about on each load, and ships with the package (`static/*`).
+
+**The hook pattern.** A part is one function on `window.MASHUP`. Its parameters are what it needs of the Mashup, by
+name; it returns what the Mashup calls. Inside, the code is the code as it was, line for line:
+
+```js
+(window.MASHUP=window.MASHUP||{}).open=function({MX,dirty,openSaved,refreshSaved}){
+ ...the code as it stood in studio.js...
+ return {mxoPlace,mxoClose,mxoOpen};
+};
+```
+
+and studio.js calls it where the code stood, so its consts and listeners are made at the same moment as before:
+
+```js
+ const {mxoPlace,mxoClose,mxoOpen}=MASHUP.open({MX,dirty,openSaved,refreshSaved});
+```
+
+Rules that keep it the same:
+
+- The Mashup's function declarations are hoisted through the whole block; a part's functions are consts from its call.
+  So a part is called before anything that runs as the page loads can reach it. Layers is called before the rack
+  (which reads it) and before the first draw (the reload's `render()`), not where it stood.
+- A hook is passed as it is when it is a function declaration or a const already set at the call. A function const set
+  later, or a part called later, goes in as `name:(...a)=>name(...a)`: the same call, the same error if it came too
+  early (the rack's `skFromName` and `rkSetCond`). Data set later cannot be a hook: move the call or leave the code.
+- Globals of the page (`$`, `S`, `st`, `toast`, `esc`, `AC`, `BLEND`...) are seen as they are; only the Mashup's own
+  names are hooks.
+- `rackPads` stays in studio.js: the dirty check and restore read it while the page loads, before the rack's call, and
+  what that does then (it runs, or fails on `rkSet`) must not change.
+- Since the Mashup is now a function, its function declarations are no longer properties of `window` (sloppy-mode
+  functions in a top-level block were). Nothing read them that way.
+
+**Adding a part.** Cut a run of whole statements; put them, unchanged, in `static/mx-<name>.js` inside
+`(window.MASHUP=window.MASHUP||{}).<name>=function({hooks}){ ... return {exports}; };`. The hooks are the Mashup names
+the code uses, the exports the names of the part the rest uses. Call it in studio.js where the code stood (earlier if
+something run at load reaches it), add the file to `STUDIO_PARTS` (browser.py) and to the list at the end of studio.js,
+in the same order. `tests/test_fix_js.py` checks that the lists match the files and that each part parses and is
+called.
+
+Not moved, and why:
+
+- **The Step Slicer and the Vocal Chopper.** The reload's first draw reaches a slicer's row before the slicer's consts
+  are set (`skStem`, `SKT`, `SK_PLENS`), and fails there, quietly (the next draw shows it). Moving the slicer would
+  change which code runs in that draw. The chopper shares `var` names with the core (`VC_START` is set through
+  `CRATE.vcStart`; `VC_RECORD` and the others are read above their line), and the slicer's defaults (`skd*`) are read
+  at load. Each needs its load order made explicit first.
+- **The Variations model** (`skCond`, `skTrack`, `skVarOut`, `skVarSig`, `skVarOn`, `skVarNow`, `skPassOf`): save and the
+  dirty check read it at load, and `skVarOut` reads `SK_PLENS` before its line; it stays with the slicer.
+- **The save, undo and history core** (`TK` to `restore`, `snap`, `hpush`, `hgo`): everything reads it; it is the
+  Mashup itself.
+- **BLEND and TR** are already self-contained blocks (about 1,800 and 1,500 lines) that run as studio.js loads. They
+  could be loaded before studio.js the same way; left for a later step, since they hold no conflicts with the parts.
+
 ## Phases 1, 2 and 5 (server): done
 
 - `mix/kinds.py`: `kind_of`, `role_kind`, the `KINDS` table and the key field lists. The signature builders, the Live
@@ -285,6 +361,17 @@ Still open on the server:
 - Choosing one fade, one tape shift and one wrap for every kind. Each changes samples.
 - A stem part's `bounce` in `BL.sameAudio` and `strip.same_audio` (fix both sides together); a dict `cond` in
   `slicer_live._cond`; `layers.py` and `serve.py` still have their own kind vocabulary and field routing.
+
+## Known bugs to pick up
+
+- **A mix with a Step Slicer or Vocal Chopper redraws itself three times after every sync.** The retry check at the
+  end of `sync()` in `studio.js` asks every part for `p.buf`; a slicer keeps its audio on each loop's `_buf`, so the
+  sync always counts as short and retries about 1.6, 4.8 and 11.2 seconds later. Each retry redraws the header, and a
+  drag in progress at that moment is lost. Fix: count a slicer or chopper as loaded when every loop has `_buf`. This is
+  why `test_the_header_layers_length_and_step_are_drag_numbers_not_selects` and
+  `test_range_sliders_follow_vertical_drag_and_the_keys_still_work` fail on GitHub's slower machines.
+- `test_hovering_a_row_lays_the_native_grip_over_it` and `test_muted_tracks_idle_and_come_back` fail now and then on
+  GitHub; cause not found.
 
 ## Order and size
 

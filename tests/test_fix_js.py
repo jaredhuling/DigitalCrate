@@ -24,9 +24,24 @@ def _parses(tmp_path, code):
     return _jsc(tmp_path, f"new Function(readFile({str(p)!r}));print('ok')")
 
 
-def test_studio_js_parses(tmp_path):
-    rc, out = _parses(tmp_path, (STATIC / "studio.js").read_text())
+@pytest.mark.parametrize("name", ["studio.js"] + sorted(p.name for p in STATIC.glob("mx-*.js")))
+def test_studio_js_parses(tmp_path, name):
+    rc, out = _parses(tmp_path, (STATIC / name).read_text())
     assert rc == 0 and "ok" in out, out
+
+
+def test_studio_js_loads_every_mashup_part():
+    """The Mashup's parts (static/mx-*.js, docs/plans/component-library.md phase 3) are the files studio.js and the page
+    (browser.STUDIO_PARTS) load, in one order, and each adds the function its mount in studio.js calls."""
+    js = (STATIC / "studio.js").read_text()
+    parts = re.findall(r"'([^']+)'", re.search(r"parts=\[('mx-[^\]]*)\]", js).group(1))
+    assert sorted(parts) == sorted(p.name for p in STATIC.glob("mx-*.js"))
+    from digitalcrate.browser import STUDIO_PARTS
+    assert tuple(parts) == STUDIO_PARTS                     # (the page's list: the same files, the same order)
+    for name in parts:
+        key = re.search(r"^\(window\.MASHUP=window\.MASHUP\|\|\{\}\)\.(\w+)=function\(", (STATIC / name).read_text(),
+                        re.M).group(1)
+        assert f"=MASHUP.{key}(" in js, name
 
 
 @pytest.mark.parametrize("page", ["activity.html", "drumlabel.html", "pairtest.html", "setup.html", "shootout.html",

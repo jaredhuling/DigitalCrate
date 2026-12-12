@@ -118,6 +118,26 @@ def test_the_page_is_kept_and_revalidated(server, monkeypatch, tmp_path):
     assert server("GET", "/", **{"If-Modified-Since": h["Last-Modified"]})[0] == 304
 
 
+def test_a_page_built_before_the_mashup_parts_gets_them_as_served(server, monkeypatch, tmp_path):
+    """Browser.html built before static/mx-*.js existed loads studio.js alone: the server adds the parts before it, in
+    order (revalidated as the page is); a page built now has them already and is served as it is."""
+    from digitalcrate import app, browser, config as C
+    monkeypatch.setattr(C, "LIB_ROOT", tmp_path)
+    monkeypatch.setattr(app, "configured", lambda: True)
+    old = "<html><body>" + "x" * 9000 + browser.STUDIO_TAG + "</body></html>"
+    (tmp_path / "Browser.html").write_text(old)
+    code, h, body = server("GET", "/")
+    h = dict(h)
+    parts = "".join(f'<script src="studio/{f}"></script>' for f in browser.STUDIO_PARTS)
+    assert code == 200 and body.decode().endswith(parts + browser.STUDIO_TAG + "</body></html>")
+    assert h["Cache-Control"] == "no-cache" and server("GET", "/Browser.html", **{"If-None-Match": h["ETag"]})[0] == 304
+    new = browser.studio_scripts(old)
+    assert new == body.decode() and browser.studio_scripts(new) == new
+    (tmp_path / "Browser.html").write_text(new)
+    code, h, body = server("GET", "/Browser.html")
+    assert code == 200 and body.decode() == new and dict(h)["Last-Modified"]
+
+
 def test_a_failing_get_answers_with_its_error(server, monkeypatch):
     from digitalcrate import sets
     monkeypatch.setattr(sets, "sets", lambda **k: (_ for _ in ()).throw(RuntimeError("boom")))

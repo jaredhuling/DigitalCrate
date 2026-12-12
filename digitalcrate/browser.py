@@ -137,6 +137,20 @@ def write_browser(d, tags, parts, kits):
     write_page(data)
 
 
+# the Mashup's parts (static/mx-*.js, docs/plans/component-library.md phase 3), loaded in this order before studio.js;
+# studio.js has the same list, for a page that comes without them
+STUDIO_PARTS = ("mx-open.js", "mx-layers.js", "mx-rack.js", "mx-melody.js", "mx-variations.js")
+STUDIO_TAG = '<script src="studio/studio.js"></script>'
+
+
+def studio_scripts(html):
+    """The page with the Mashup's parts loaded before studio.js. A page built before they existed loads studio.js
+    alone: the server serves it through this too."""
+    if STUDIO_TAG not in html or 'src="studio/mx-' in html:
+        return html
+    return html.replace(STUDIO_TAG, "".join(f'<script src="studio/{f}"></script>' for f in STUDIO_PARTS) + STUDIO_TAG)
+
+
 def write_page(data):
     """Browser.html, plus Browser-partners.js: the goes-with picks (almost half the data) load after the list is
     showing, as a plain script so the page still works when opened straight from disk."""
@@ -159,7 +173,7 @@ def write_page(data):
         _write(C.LIB_ROOT / "Browser-partners.js", js)
         data["partners_v"] = hashlib.md5(js.encode()).hexdigest()[:10]
     html = TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":")).replace("</", "<\\/"))
-    _write(C.LIB_ROOT / "Browser.html", html)
+    _write(C.LIB_ROOT / "Browser.html", studio_scripts(html))
 
 
 def _write(f, text):
